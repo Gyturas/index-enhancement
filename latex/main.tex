@@ -7,6 +7,11 @@
 \usepackage{microtype}
 \usepackage{amsmath}
 \usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage[section]{placeins}
+\usepackage{caption}
 \usepackage[style=authoryear-comp, backend=biber]{biblatex}
 \addbibresource{references.bib}
 
@@ -14,6 +19,18 @@
 \renewcommand{\thesection}{\Roman{section}}
 \renewcommand{\thesubsection}{\thesection.\arabic{subsection}}
 \emergencystretch=2em
+\captionsetup{
+    font={small,it},
+    labelfont={bf},
+    labelsep=period,
+    margin=20pt,
+    skip=3pt,
+    justification=raggedright,
+    singlelinecheck=false
+}
+\setlength{\intextsep}{6pt plus 1pt minus 1pt}
+\setlength{\textfloatsep}{6pt plus 1pt minus 1pt}
+\setlength{\floatsep}{6pt plus 1pt minus 1pt}
 
 %-------------------------------------------------------------------------------
 % TITLE PAGE INFORMATION
@@ -470,19 +487,137 @@ The alpha predictor is additionally evaluated through monthly Pearson and Spearm
 
 \subsection{Factor Timing Results}
 
-This section reports the performance of the long-run factor allocation and the dynamic factor timing strategy. The analysis should compare realized returns, risk-adjusted performance, and tracking error relative to the S\&P 500 benchmark.
+Figure~\ref{fig:factor-timing-weights} reports the out-of-sample factor allocations produced by the dynamic timing model. The presentation follows the factor-weight diagnostics in \textcite{northerntrust2025dft}: the upper panel plots the realized long-only allocation across value, profitability, conservative investment, and momentum, while the lower panel reports the validation-selected shrinkage penalty. The model does not simply replace the long-run factor mix with a fully flexible timing rule. Instead, the selected penalty varies through time, so the portfolio can move away from the long-run prior only when the conditioning information is strong enough to survive validation.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{figures/results/factor_timing_weights_lambda.pdf}
+    \caption{Dynamic factor-timing weights and selected shrinkage penalty. The upper panel plots the long-only weights assigned to the four factor sleeves. The lower panel plots the validation-selected shrinkage parameter.}
+    \label{fig:factor-timing-weights}
+\end{figure}
+
+The factor-weight paths show economically meaningful rotation rather than mechanical equal weighting. The timing model allocates active risk across factors in response to lagged factor performance, factor volatility, and macro-financial conditions, but the non-negativity and normalization constraints keep the result consistent with an index-enhancement mandate. This is important for interpretation: the model is not evaluated only as a one-month factor-return forecaster, but also as a device for controlling the composition and concentration of active factor exposure.
+
+Figure~\ref{fig:factor-ic} reports cumulative factor information coefficients. The factor IC evidence is useful because it asks whether the timing scores contain directional information for relative factor payoffs. However, IC is an incomplete statistic for this application. The final portfolio uses the factor model to allocate active risk under long-only, benchmark-relative, and shrinkage constraints. A modest IC can therefore understate economic value if the timing rule improves the risk composition of the active book, reduces exposure to weak factor environments, or avoids unstable reallocations. For this reason, the portfolio-level Sharpe ratio, information ratio, drawdown, tracking error, and turnover are treated as the primary economic tests.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{figures/results/factor_ic_cumulative.pdf}
+    \caption{Cumulative out-of-sample factor information coefficients. The figure compares long-run and dynamically timed factor forecasts using Pearson and Spearman rank correlations.}
+    \label{fig:factor-ic}
+\end{figure}
 
 \subsection{Regime Detection Results}
 
-This section evaluates whether the regime detection model identifies meaningful market states and whether regime-aware portfolio adjustments improve downside control or risk-adjusted performance.
+The regime model is evaluated as a supervised bear-state probability, not as a stand-alone market-timing strategy. Figure~\ref{fig:regime-probability} plots the out-of-sample probability against realized bear labels. The estimated probability rises around major stress episodes and remains low in most expansionary periods, which is the desired behavior for the mild factor-rotation rule used in the portfolio construction.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{figures/results/regime_probability.pdf}
+    \caption{Out-of-sample bear-market probabilities. Shaded regions denote realized bear states and the black line reports the estimated next-month bear probability.}
+    \label{fig:regime-probability}
+\end{figure}
+
+\begin{table}[H]
+    \centering
+    \caption{Regime detection performance}
+    \label{tab:regime-metrics}
+    \input{tables/results/regime_metrics.tex}
+\end{table}
+
+Table~\ref{tab:regime-metrics} confirms that the probability signal contains meaningful classification information. The out-of-sample AUC is 0.925, with high recall and specificity. Precision is lower because bear months are rare in the sample: only 39 of 571 evaluation months are classified as true bear states. This imbalance is not problematic for the portfolio design, because the signal is not used to exit equities. It only tilts factor composition. In high bear-probability states, the allocation moves away from value and momentum and toward profitability and conservative investment; in low bear-probability states, the direction is reversed. The objective is therefore downside robustness, not binary market exposure.
 
 \subsection{Alpha Prediction Results}
 
-This section reports the out-of-sample performance of the pure alpha predictor, including information coefficients and the return spread between high- and low-predicted-alpha stocks.
+The stock-level model is evaluated on factor-adjusted residual returns. This separation is central to the empirical design. Since the portfolio already contains explicit factor exposures, a raw-return prediction model could partly rediscover value, investment, profitability, or momentum effects. The residual target instead asks whether the machine-learning model adds idiosyncratic stock-selection information after controlling for the market and the four constructed factor sleeves.
+
+\begin{table}[H]
+    \centering
+    \caption{Residual alpha prediction diagnostics}
+    \label{tab:alpha-ic}
+    \input{tables/results/alpha_ic.tex}
+\end{table}
+
+Table~\ref{tab:alpha-ic} reports monthly out-of-sample forecast diagnostics. The mean Pearson IC is 0.0429 and the mean Spearman IC is 0.0441, with positive ICs in more than 62\% of months. The top-minus-bottom residual spread is 0.85\% per month on average. These magnitudes are economically relevant in a cross-sectional setting, but they should not be read as the full contribution of the alpha model. The overlay is same-side, zero-sum, and scaled by the active budget. It is designed to strengthen existing benchmark-relative overweights and underweights, rather than to create a separate long-short residual-alpha portfolio.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{figures/results/alpha_ic_residual_spread.pdf}
+    \caption{Residual alpha forecast performance. The upper panel plots cumulative Pearson and Spearman ICs. The lower panel plots the cumulative wealth of a top-minus-bottom residual-return spread sorted by predicted alpha.}
+    \label{fig:alpha-ic}
+\end{figure}
+
+Figure~\ref{fig:alpha-ic} shows that the residual alpha signal is persistent enough to matter at the portfolio level. The cumulative IC paths trend upward over the evaluation window, and the residual spread compounds positively. Consistent with the evidence in \textcite{gu2020empirical}, the relevant economic question is not whether a machine-learning model produces large unconditional forecast correlations, but whether a weak but persistent cross-sectional signal can be converted into improved portfolio performance under realistic risk controls.
 
 \subsection{Index Enhancement Performance}
 
-This section compares the benchmark, long-run factor portfolio, factor-timed portfolio, regime-aware portfolio, and alpha-enhanced portfolio. The comparison should focus on whether the final strategy improves return and information ratio without excessive tracking error or turnover.
+Table~\ref{tab:performance-budget-100} compares the benchmark and the four enhanced portfolios at the full active budget \(B=1.00\). The benchmark earns an annualized return of 9.25\%, with annualized volatility of 14.99\%, a Sharpe ratio of 0.668, and a maximum drawdown of -50.30\%. The long-run factor portfolio raises annualized return to 12.46\% and the Sharpe ratio to 0.878. Dynamic factor timing adds a small improvement in return and information ratio. The regime rotation has a larger effect on risk-adjusted performance, raising the Sharpe ratio to 0.893 and reducing maximum drawdown to -42.58\%. The full strategy further raises annualized return to 12.78\%, with a Sharpe ratio of 0.896, tracking error of 3.40\%, and information ratio of 0.927.
+
+\begin{table}[H]
+    \centering
+    \caption{Portfolio performance at active budget \(B=1.00\)}
+    \label{tab:performance-budget-100}
+    \resizebox{\linewidth}{!}{\input{tables/results/performance_budget_100.tex}}
+\end{table}
+
+The incremental pattern is economically important. Most of the absolute return improvement comes from the factor-enhanced benchmark construction, while timing, regime rotation, and alpha prediction refine the allocation of active risk. The final portfolio does not achieve its performance by taking extreme active positions: average active share is 40.93\%, average monthly turnover is 15.35\%, and tracking error remains below 3.5\%. The evidence is therefore consistent with index enhancement rather than unconstrained active management.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{figures/results/portfolio_cumulative_wealth.pdf}
+    \caption{Cumulative wealth by strategy at active budget \(B=1.00\). Wealth is plotted on a log scale.}
+    \label{fig:cumulative-wealth}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{figures/results/portfolio_cumulative_active_wealth.pdf}
+    \caption{Cumulative active wealth at active budget \(B=1.00\). Active returns are measured relative to the S\&P 500 benchmark.}
+    \label{fig:active-wealth}
+\end{figure}
+
+Figures~\ref{fig:cumulative-wealth} and~\ref{fig:active-wealth} show the same result dynamically. The full model compounds above the benchmark over the out-of-sample period, and active wealth rises over time rather than being driven by a single short episode. The active-wealth plot also shows that regime rotation and residual alpha are incremental refinements of the factor-timing book, not independent sources of extreme return variation.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{figures/results/rolling_sharpe_ir.pdf}
+    \caption{Five-year rolling risk-adjusted performance. The upper panel compares benchmark and full-strategy rolling Sharpe ratios. The lower panel plots the full-strategy rolling information ratio.}
+    \label{fig:rolling-performance}
+\end{figure}
+
+Figure~\ref{fig:rolling-performance} reports five-year rolling Sharpe ratios and the rolling active information ratio. The full strategy generally improves risk-adjusted performance relative to the benchmark while preserving positive active efficiency across most of the sample. This rolling evidence is useful because it reduces dependence on a single full-sample statistic and highlights whether the enhancement survives changing market conditions.
+
+\begin{table}[H]
+    \centering
+    \caption{Benchmark, long-run factor, and full-strategy performance across active budgets}
+    \label{tab:budget-sensitivity}
+    \resizebox{\linewidth}{!}{\input{tables/results/budget_sensitivity.tex}}
+\end{table}
+
+\begin{table}[H]
+    \centering
+    \caption{Incremental return contribution across active-budget intensities. Lift columns are annualized percentage-point differences; each strategy layer is measured relative to the previous layer, and full lift is measured relative to the benchmark.}
+    \label{tab:incremental-stack}
+    \resizebox{\linewidth}{!}{\input{tables/results/incremental_stack_by_budget.tex}}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{figures/results/strategy_stack_incremental_return.pdf}
+    \caption{Incremental annualized return lift by strategy layer and active-budget intensity. Bars decompose the full strategy's return improvement into the long-run factor allocation, dynamic timing, regime rotation, and residual alpha overlay.}
+    \label{fig:incremental-stack}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{figures/results/budget_tradeoff.pdf}
+    \caption{Performance and active-risk tradeoff across active budgets.}
+    \label{fig:budget-tradeoff}
+\end{figure}
+
+Table~\ref{tab:budget-sensitivity} and Figure~\ref{fig:budget-tradeoff} summarize the active-budget tradeoff relative to both the benchmark and the pure long-run factor portfolio. Larger budgets increase annualized return and Sharpe ratio, but they also raise tracking error, turnover, and active share. The information ratio is highest at intermediate budgets: \(B=0.40\) delivers an information ratio of 0.978 with tracking error of 1.95\%, while \(B=0.50\) delivers an information ratio of 0.973 with tracking error of 2.29\%. Table~\ref{tab:incremental-stack} and Figure~\ref{fig:incremental-stack} further show that the return lift is not concentrated in a single intensity choice. The long-run factor allocation provides the largest return improvement at every budget, while timing, regime rotation, and residual alpha add smaller but consistently positive increments. This pattern supports the interpretation that the strategy is a robust layered enhancement process rather than an artifact of one aggressive active-budget setting. A moderate budget preserves most of the performance improvement while keeping active risk closer to a conventional index-enhancement mandate.
+
+\clearpage
 
 %-------------------------------------------------------------------------------
 \section{Discussion}
