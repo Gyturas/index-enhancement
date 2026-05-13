@@ -1,0 +1,284 @@
+%-------------------------------------------------------------------------------
+% MAIN DOCUMENT
+%-------------------------------------------------------------------------------
+
+\documentclass{uva-inf-article}
+\usepackage[english]{babel}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage[style=authoryear-comp, backend=biber]{biblatex}
+\addbibresource{references.bib}
+
+\setcounter{tocdepth}{2}
+\renewcommand{\thesection}{\Roman{section}}
+\renewcommand{\thesubsection}{\thesection.\arabic{subsection}}
+\emergencystretch=2em
+
+%-------------------------------------------------------------------------------
+% TITLE PAGE INFORMATION
+%-------------------------------------------------------------------------------
+
+\title{Dynamic Factor Timing, Regime Detection, and Machine-Learning 
+Alpha Prediction for S\&P 500 Index Enhancement: An Out-of-Sample Study}
+
+\assignment{Econometrics and Data Science}
+\assignmenttype{Bachelor's Thesis}
+
+\authors{Yilin Zhou}
+\uvanetids{14807009}
+\supervisor{Sander Barendse}
+
+\group{}
+\course{}
+\courseid{}
+\date{\today}
+
+%-------------------------------------------------------------------------------
+\begin{document}
+\maketitle
+
+%-------------------------------------------------------------------------------
+% ABSTRACT
+%-------------------------------------------------------------------------------
+\section*{Abstract}
+\addcontentsline{toc}{section}{Abstract}
+
+This thesis develops an out-of-sample S\&P 500 index-enhancement framework that combines dynamic factor timing, regime-aware allocation, and stock-level residual alpha prediction. Unlike standalone long-short factor strategies or unconstrained stock-selection models, the proposed approach is explicitly benchmark-relative: each portfolio starts from the market-capitalization-weighted S\&P 500 benchmark and introduces only controlled active tilts subject to long-only and active-budget constraints.
+
+The empirical design is organized in four layers. First, value, profitability, conservative investment, and momentum factor sleeves are constructed within the S\&P 500 universe, and a shrinkage-stabilized long-run factor allocation is estimated as the baseline active exposure. Second, a dynamic factor-timing model uses lagged factor performance, factor volatility, and macro-financial predictors to adjust factor weights out of sample while remaining anchored to the long-run allocation. Third, a supervised bear-market probability is estimated and used as a mild regime-aware adjustment rather than as an aggressive market-timing signal. In stressed regimes, the strategy tilts away from value and momentum and toward profitability and conservative investment. Finally, a stock-level machine-learning overlay predicts factor-adjusted residual returns, allowing the portfolio to incorporate idiosyncratic alpha signals without duplicating the systematic factor exposures embedded in the base strategy.
+
+The empirical results indicate that each layer contributes incrementally to benchmark-relative performance. Dynamic factor timing improves the allocation of active factor exposures, regime-aware adjustment strengthens downside robustness, and the residual alpha overlay adds stock-selection value after controlling for market and factor risks. Across active-budget specifications, the full strategy improves risk-adjusted returns and information ratios relative to the S\&P 500 benchmark while maintaining controlled tracking error, turnover, and active share. The evidence suggests that factor timing, regime conditioning, and residual alpha prediction can be integrated into a coherent index-enhancement framework that preserves benchmark exposure while improving active performance.
+
+\noindent\textbf{Keywords:} index enhancement; factor timing; regime detection; residual alpha; machine learning; S\&P 500; active management; information ratio.
+
+
+%-------------------------------------------------------------------------------
+\section{Introduction}
+
+Passive equity indexing has become a central allocation tool for institutional and individual investors, with the S\&P 500 serving as one of the most widely followed benchmarks for U.S. large-cap equity exposure. However, purely passive capitalization-weighted indexing leaves no room for exploiting persistent cross-sectional return patterns, time variation in factor premia, or stock-specific information. Index-enhancement strategies attempt to bridge this gap: they seek to improve performance relative to a benchmark while preserving broad market exposure and limiting active risk. This thesis studies such a strategy for the S\&P 500. The objective is not to build a standalone long-short trading strategy, but to construct a long-only, benchmark-relative portfolio that begins with S\&P 500 market-capitalization weights and adds controlled active tilts.
+
+The benchmark-relative nature of the problem distinguishes index enhancement from unconstrained alpha generation. In a standard mean-variance framework, the portfolio choice problem is often formulated in absolute return space \parencite{markowitz1952}. In active management, however, performance is evaluated relative to a benchmark, and risk is naturally measured through active risk, tracking error, information ratio, turnover, and active share \parencite{treynor1973, grinold1989, grinoldkahn2000, roll1992, jorion2003, cremerspetajisto2009}. These measures are especially important for index enhancement, where the investor wants to improve the benchmark rather than abandon it. In this thesis, every final portfolio is therefore constructed from S\&P 500 benchmark weights, and active positions enter only as benchmark-relative tilts subject to long-only normalization and explicit active-budget controls.
+
+The first building block of the strategy is factor investing. A large asset-pricing literature documents that stock returns are related to valuation, momentum, profitability, and investment characteristics. Early value studies show that earnings yield and book-to-market ratios are associated with average returns \parencite{basu1977, rosenberg1985, fama1992crosssection, lakonishok1994}. The three-factor model of \textcite{fama1993common} formalizes market, size, and value factors, while \textcite{carhart1997persistence} adds momentum, building on the momentum evidence of \textcite{jegadeesh1993returns}. More recent work shows that profitability and investment are also important predictors of expected returns \parencite{titman2004capital, fama2006profitability, cooper2008assetgrowth, novymarx2013, fama2015five, hou2015digesting}. This thesis uses four S\&P 500 factor sleeves that correspond to economically interpretable and widely studied characteristics: value, profitability, conservative investment, and momentum.
+
+A central empirical challenge is that factor premia are not constant. Expected returns vary over time, and predictive variables can have economically meaningful but unstable forecasting power \parencite{cochrane2011discount, campbell2008predicting, rapach2010outofsample}. Factor returns themselves may also be conditionally predictable, particularly when conditioning information includes recent factor performance, volatility, and macro-financial state variables \parencite{henkel2011timevarying, haddad2020factor}. Related work on volatility-managed portfolios shows that scaling risk exposures using volatility information can improve performance for some factors \parencite{moreira2017volatilitymanaged}. Momentum, in particular, is known to exhibit crash risk and state dependence \parencite{cooper2004marketstates, daniel2016momentum}. These findings motivate a dynamic factor-allocation approach, but they also warn against unstable and overfit timing rules. For this reason, the timing model in this thesis is anchored to a long-run factor allocation and regularized through a shrinkage objective.
+
+The dynamic factor-timing component is estimated in an expanding-window out-of-sample framework. For each test month, the model uses a rolling training and validation design before evaluating the selected specification in the following month. Factor timing is based on interactions between factor returns and predictive variables, including lagged factor returns, lagged factor volatility, real yields, yield-curve slope, yield changes, credit spreads, and recent market excess returns. The timing weights are obtained by solving a shrinkage objective that penalizes deviations from the long-run factor allocation. This design reflects the idea that long-run factor premia provide a useful prior, while short-run signals may improve allocations when they are sufficiently supported by the data. The final factor-timing weights are clipped to be nonnegative and normalized, preserving the long-only orientation of the index-enhancement strategy.
+
+The second component is regime detection. Financial markets exhibit periods of expansion, contraction, stress, and recovery, and regime-switching methods have long been used to model such state dependence \parencite{hamilton1989new, maheu2000bullbear}. Bull- and bear-market classifications are also common in empirical studies of equity market cycles \parencite{pagan2003bullbear}. In asset allocation, regime shifts can affect both expected returns and the covariance structure of risky assets \parencite{ang2002international, guidolin2007asset}. This thesis constructs a supervised bear-market probability using complementary stress labels based on market returns, realized volatility, downside volatility, drawdown, VIX, credit spreads, and term spreads. The supervised target is the next-month bear label, and the model is estimated with elastic-net logistic regression using expanding-window training and time-series cross-validation \parencite{zou2005elasticnet, friedman2010regularization}.
+
+Importantly, the regime model is not used to make large market-timing bets. The estimated bear probability only induces a mild adjustment to factor-timing weights. When the bear probability is high, the strategy reduces value and momentum exposure and increases profitability and conservative investment exposure; when the bear probability is low, it tilts in the opposite direction. A neutral band around the middle of the probability range prevents unnecessary trading when the regime signal is weak. This design is consistent with the objective of benchmark-relative enhancement: regime information is used to improve robustness and factor composition, not to exit the benchmark or create a defensive market-timing strategy.
+
+The third component is stock-level residual alpha prediction. A growing literature applies machine learning to cross-sectional return prediction and asset pricing, showing that nonlinear models and high-dimensional predictors can capture interactions that are difficult to model with traditional linear specifications \parencite{gu2020empirical, freyberger2020dissecting, kelly2019characteristics, kozak2020shrinking}. However, for an index-enhancement strategy that already contains explicit factor tilts, predicting raw stock returns may duplicate factor exposures and blur the distinction between systematic factor allocation and idiosyncratic stock selection. This thesis therefore predicts factor-adjusted residual returns. For each stock, rolling regressions estimate exposures to the market and to the four constructed factor sleeves. The target for the alpha model is the next-month return net of the predicted contribution from these factor exposures, winsorized and standardized within each month.
+
+This residual approach is related to evidence that residual or style-adjusted momentum can contain information beyond standard momentum exposure \parencite{blitz2011residual}. It is also consistent with the broader view that characteristics and factor loadings should be distinguished when explaining expected returns \parencite{brennan1998alternative}. The stock-level model uses an XGBoost regressor \parencite{chen2016xgboost}, trained in a rolling out-of-sample framework, with predictors including valuation, profitability, investment, momentum, size, factor betas, historical residual features, residual volatility, and analyst forecast variables. Analyst information is included because analyst recommendations and forecast revisions have been shown to contain return-relevant information \parencite{womack1996recommendations, jegadeesh2004analysts}. The overlay is deliberately constrained: it is same-side, zero-sum, and L1-normalized. It strengthens existing active overweights when predicted residual alpha is high and strengthens existing underweights when predicted residual alpha is low, instead of creating an independent long-short stock-selection portfolio.
+
+The empirical analysis is designed to reduce look-ahead bias and data-mining concerns. The literature on return predictability and anomalies emphasizes the importance of out-of-sample testing, multiple-testing discipline, and robustness after publication or replication \parencite{lo1990datasnooping, harvey2016crosssection, mclean2016academic, hou2020replicating}. This thesis follows an out-of-sample architecture at each layer: dynamic factor timing is estimated using train-validation-test windows; the regime model predicts next-month bear states using only information available at the prediction date; and the residual alpha model is trained in rolling windows and evaluated one month ahead. The final backtest combines the components into benchmark-relative long-only portfolios over 326 out-of-sample months.
+
+The results show that each layer contributes incrementally. The S\&P 500 benchmark earns an annualized return of approximately 9.25\%, with annualized volatility of 14.99\%, a Sharpe ratio of 0.668, and a maximum drawdown of -50.30\%. At an active budget of 1.0, the long-run factor allocation raises annualized return to approximately 12.46\% and the Sharpe ratio to 0.878. Dynamic factor timing increases annualized return to approximately 12.54\% and the Sharpe ratio to 0.879. Adding regime-aware adjustment raises annualized return to approximately 12.69\%, increases the Sharpe ratio to 0.893, and reduces the maximum drawdown to approximately -42.63\%. The full model, which adds the stock-level residual alpha overlay, achieves an annualized return of approximately 12.78\%, annualized volatility of 14.70\%, a Sharpe ratio of 0.896, tracking error of 3.41\%, information ratio of 0.926, average turnover of 15.36\%, and average active share of 40.99\%. At a lower active budget of 0.5, the full model earns approximately 11.76\% annually, with a Sharpe ratio of 0.837, tracking error of 2.30\%, information ratio of 0.973, and average active share of 28.12\%. These results suggest that moderate active budgets may offer especially attractive benchmark-relative efficiency.
+
+This thesis contributes to the literature in five ways. First, it studies factor investing in a realistic S\&P 500 index-enhancement setting rather than in an unconstrained long-short setting. Second, it combines long-run factor allocation with out-of-sample dynamic factor timing, using shrinkage to reduce estimation instability. Third, it introduces a supervised bear-probability model as a mild factor-allocation adjustment rather than as an aggressive market-timing device. Fourth, it separates systematic factor allocation from idiosyncratic stock selection by training the alpha model on factor-adjusted residual returns. Fifth, it evaluates performance using metrics that are directly relevant for benchmark-relative active management, including tracking error, information ratio, turnover, active share, drawdown, and Sharpe ratio.
+
+The remainder of the thesis is organized as follows. Section II reviews the related literature. Section III presents the theoretical framework. Section IV describes the methodology, including data construction, factor timing, regime detection, residual alpha prediction, and portfolio evaluation. Section V reports the out-of-sample empirical results. Section VI discusses interpretation, limitations, and robustness concerns. Section VII concludes.
+
+%-------------------------------------------------------------------------------
+\section{Literature Review}
+
+This thesis contributes to five related literatures: benchmark-relative active management, equity factor investing, factor timing, regime-dependent allocation, and machine-learning-based return prediction. The central distinction from much of the empirical asset-pricing literature is that the strategy studied here is not a standalone long-short factor portfolio or an unconstrained stock-selection strategy. It is an index-enhancement framework: the portfolio starts from the market-capitalization-weighted S\&P 500 benchmark and introduces controlled active tilts designed to improve benchmark-relative performance while preserving broad index exposure.
+
+\subsection{Benchmark-Relative Active Management and Index Enhancement}
+
+Modern portfolio theory begins with the mean-variance framework of \textcite{markowitz1952}, in which investors trade off expected return against total portfolio risk. In delegated and benchmarked portfolio management, however, the practical objective is often not absolute return maximization, but improvement relative to a benchmark. \textcite{treynor1973} provide an early framework for combining passive market exposure with active security analysis, showing how security-specific views can be incorporated into portfolio choice. This perspective is closely related to the index-enhancement problem studied in this thesis, where active views are implemented as deviations from a benchmark rather than as an unconstrained portfolio.
+
+The active-management literature further emphasizes that benchmark-relative performance should be evaluated using active risk, tracking error, information ratio, and the size of deviations from the benchmark. \textcite{roll1992} shows that minimizing or targeting tracking error can produce portfolios that are not necessarily efficient in total-risk terms, while \textcite{jorion2003} studies active portfolio optimization under tracking-error constraints and highlights the tension between active return objectives and overall portfolio efficiency. \textcite{grinold1989} and \textcite{grinoldkahn2000} formalize the information ratio as a central measure of active management skill, linking expected active returns, active risk, and breadth. \textcite{cremerspetajisto2009} introduce active share as a holdings-based measure of how much a portfolio differs from its benchmark.
+
+These studies motivate the empirical evaluation used in this thesis. The strategy does not seek to replace the S\&P 500 exposure with a long-short alpha portfolio. Instead, it asks whether systematic factor tilts, regime-aware factor adjustments, and residual stock-level alpha forecasts can be combined with S\&P 500 benchmark weights to improve risk-adjusted and benchmark-relative performance under controlled active budgets. For this reason, the relevant performance measures include tracking error, information ratio, active share, turnover, drawdown, volatility, and Sharpe ratio.
+
+\subsection{Equity Factor Premia and Characteristic-Based Factor Construction}
+
+A large empirical asset-pricing literature documents persistent cross-sectional return patterns associated with firm characteristics. Value is among the earliest and most influential examples. \textcite{basu1977} studies the relation between price-earnings ratios and stock performance, while \textcite{rosenberg1985} provide early evidence on the book-to-market effect. \textcite{fama1992crosssection} document that size and book-to-market equity help explain the cross-section of average stock returns, and \textcite{fama1993common} formalize these patterns in a three-factor model containing market, size, and value factors. These studies motivate the value sleeve in this thesis, which uses earnings yield when available and book-to-market as a fallback signal.
+
+Momentum represents another major anomaly. \textcite{jegadeesh1993returns} show that buying recent winners and selling recent losers generates significant intermediate-horizon profits, and \textcite{carhart1997persistence} incorporates momentum into a four-factor model of mutual fund performance. However, momentum is also known to be state-dependent and exposed to crash risk. \textcite{cooper2004marketstates} show that momentum profits depend on prior market states, and \textcite{daniel2016momentum} document that momentum crashes tend to occur in panic states following market declines and high volatility. These findings are directly relevant to the regime-aware adjustment in this thesis, which reduces momentum exposure when bear-market probability is high.
+
+Profitability and investment are also central to modern factor models. \textcite{titman2004capital} show that firms with large increases in capital investment tend to earn lower subsequent abnormal returns, while \textcite{cooper2008assetgrowth} document a negative relation between asset growth and future stock returns. \textcite{novymarx2013} shows that gross profitability has strong power in predicting the cross-section of average returns, including among large and liquid stocks. \textcite{fama2006profitability} and \textcite{fama2015five} incorporate profitability and investment into the Fama-French factor framework, while \textcite{hou2015digesting} develop an investment-based q-factor model. These studies motivate the profitability and conservative-investment sleeves used in this thesis.
+
+The present study follows this literature by constructing value, profitability, conservative investment, and momentum factor sleeves within the S\&P 500 universe. Unlike much of the anomaly literature, however, these sleeves are not the final trading strategy. They are building blocks for active tilts around an S\&P 500 benchmark. Constructing the sleeves within a large-cap universe and imposing benchmark-relative portfolio constraints makes the design closer to an implementable index-enhancement strategy than to an unconstrained anomaly portfolio.
+
+\subsection{Return Predictability, Factor Timing, and Shrinkage}
+
+A second relevant literature studies time variation in expected returns. \textcite{cochrane2011discount} emphasizes discount-rate variation as a central issue in asset pricing, implying that expected returns and risk premia can vary over time. However, the empirical performance of return prediction is controversial. \textcite{goyalwelch2008} provide an influential critique, showing that many popular equity-premium predictors perform poorly out of sample relative to the historical average. \textcite{goyalwelchzafirov2024} revisit the evidence with a longer sample and additional predictors and again find that many variables lose support when evaluated out of sample. These results motivate caution when using macro-financial predictors for tactical allocation.
+
+Other studies show that predictability may still be useful when it is economically constrained and evaluated out of sample. \textcite{campbell2008predicting} find that predictive regressions can improve on the historical average when economically motivated restrictions are imposed, while \textcite{rapach2010outofsample} show that forecast combinations can improve out-of-sample equity-premium prediction when individual models are unstable. \textcite{brandt2009} propose parametric portfolio policies that model portfolio weights directly as functions of characteristics, reducing the need to estimate large covariance matrices. Together, these papers motivate a disciplined approach to timing: predictive signals may be useful, but only when embedded in an out-of-sample design with regularization, validation, and economically meaningful constraints.
+
+The factor-timing literature is especially important for this thesis. \textcite{moreira2017volatilitymanaged} show that volatility-managed portfolios can improve Sharpe ratios across several factors by reducing exposure when volatility is high. \textcite{haddad2020factor} study optimal factor timing and argue that market-neutral equity factors are strongly and robustly predictable. Most directly, the Northern Trust Asset Management research report \textit{Dynamic Factor Timing} develops a practical dynamic factor-timing framework that uses regularization to determine how strongly timing signals should influence factor allocations relative to a baseline factor portfolio \parencite{northerntrust2025dft}. The related academic article by \textcite{lehnherr2025optimal} formalizes this idea in a high-dimensional factor-timing setting and shows how shrinkage can discipline timing signals, explicitly addressing the risk that unconstrained timing rules can overstate out-of-sample gains. This is closely related to the design of the present thesis: factor weights are allowed to vary with lagged factor performance, factor volatility, and macro-financial predictors, but the dynamic timing solution is shrunk toward a long-run factor allocation.
+
+The current thesis differs from much of the factor-timing literature in two ways. First, it applies dynamic factor timing within an index-enhancement setting rather than as a standalone long-short factor allocation. Second, timing weights are not allowed to generate large short exposures. The final factor-timing weights are clipped to be nonnegative and normalized, and the active factor exposures are translated into benchmark-relative tilts around S\&P 500 market-cap weights. This makes the strategy more consistent with institutional index-enhancement mandates, where active risk must be controlled and benchmark exposure preserved.
+
+\subsection{Regime Detection and Regime-Aware Allocation}
+
+Financial markets often exhibit regime-dependent behavior. \textcite{hamilton1989new} introduces a Markov-switching approach to modeling regime changes in time series, providing a foundation for later work on state-dependent asset returns. \textcite{maheu2000bullbear} use a Markov-switching model with duration dependence to identify bull and bear markets in stock returns, while \textcite{pagan2003bullbear} propose a rule-based framework for classifying bull and bear phases in equity markets. In asset allocation, regime shifts matter because expected returns, volatilities, and correlations can change across states. \textcite{ang2002international} and \textcite{guidolin2007asset} show that optimal portfolio weights can vary materially when regime shifts are incorporated into the allocation problem.
+
+This literature motivates the regime-detection component of the present study, but the implementation is intentionally conservative. The regime model produces a next-month bear-market probability using supervised learning, combining drawdown-based information with rolling statistical stress features based on market returns, volatility, downside risk, drawdowns, VIX, credit spreads, and term spreads. The statistical method uses elastic-net logistic regression, building on the regularization framework of \textcite{zou2005elasticnet} and the coordinate-descent implementation of \textcite{friedman2010regularization}. Regularization is important because regime features are correlated and because aggressive regime models can easily overfit historical crises.
+
+The use of regime information in this thesis differs from traditional tactical asset allocation. The regime model is not used to exit the equity benchmark, sharply reduce market beta, or switch between cash and equities. Instead, bear probability makes a mild adjustment to factor composition. In high bear-probability states, the portfolio tilts away from value and momentum and toward profitability and conservative investment. This design is consistent with the evidence that momentum can be fragile in market stress and rebound states \parencite{cooper2004marketstates, daniel2016momentum}, while profitability and conservative investment represent economically interpretable quality and defensiveness dimensions. The regime-aware layer therefore functions as a robustness adjustment within a benchmark-relative factor strategy, not as an aggressive market-timing system.
+
+\subsection{Machine Learning, Residual Alpha Prediction, and Stock-Level Overlays}
+
+The final component of the thesis relates to the growing literature on machine learning in empirical asset pricing. \textcite{gu2020empirical} provide a comprehensive comparison of machine-learning methods for return prediction and show that nonlinear methods, particularly tree-based models and neural networks, can capture predictor interactions that are difficult to represent in linear specifications. \textcite{freyberger2020dissecting} use nonparametric methods to identify which characteristics provide incremental information for expected returns, emphasizing the importance of flexible functional forms. \textcite{kelly2019characteristics} connect characteristics with latent factor structure and time-varying loadings, while \textcite{kozak2020shrinking} show that shrinkage is essential when extracting robust pricing information from high-dimensional characteristic-based factors.
+
+These studies justify the use of machine learning for stock-level prediction, but they also highlight a key risk: raw return forecasts can mix systematic factor exposure with stock-specific alpha. In an index-enhancement strategy that already contains explicit value, profitability, investment, and momentum tilts, using a machine-learning model to predict total stock returns may duplicate existing factor bets and obscure the source of performance. To address this issue, the present thesis trains the stock-level model on factor-adjusted residual returns rather than total returns. For each stock, rolling betas are estimated with respect to the market and the four constructed factor sleeves, and the alpha target is defined as the next-month return net of these factor-implied components.
+
+This residual approach is related to \textcite{brennan1998alternative}, who distinguish between factor loadings and security characteristics in explaining expected returns. It is also connected to \textcite{blitz2011residual}, who show that residual momentum can isolate stock-specific momentum more effectively than conventional total-return momentum. The present thesis extends this logic beyond momentum by using XGBoost \parencite{chen2016xgboost} to forecast residual returns from valuation, profitability, investment, momentum, size, beta, residual, volatility, and analyst forecast features. Analyst information is included because prior work finds that analyst recommendations and revisions contain return-relevant information, although the value of such information depends on context and stock characteristics \parencite{womack1996recommendations, jegadeesh2004analysts}.
+
+The alpha overlay is also designed to preserve the benchmark-relative nature of the strategy. It is not implemented as an independent long-short portfolio. Instead, it is same-side: among stocks already overweighted by the factor and regime layers, the overlay strengthens names with high predicted residual alpha; among stocks already underweighted, it strengthens names with low predicted residual alpha. The overlay is zero-sum and L1-normalized, allowing the residual alpha model to add stock-selection value without changing the fundamental active-risk structure of the portfolio.
+
+\subsection{Out-of-Sample Discipline and Empirical Positioning}
+
+A major concern in empirical asset pricing is data mining. \textcite{lo1990datasnooping} show that tests of asset-pricing models can suffer from data-snooping bias when portfolio sorts and test statistics are selected using the same data. \textcite{harvey2016crosssection} argue that the large number of proposed factors requires higher statistical thresholds for newly discovered anomalies. \textcite{mclean2016academic} find that many published return predictors experience performance decay out of sample and after publication. \textcite{hou2020replicating} replicate a large set of anomalies and show that many fail to meet conventional or multiple-testing-adjusted significance thresholds, especially when microcap effects are mitigated and value-weighted returns are used.
+
+This thesis is designed with these concerns in mind. The factor-timing model is estimated using expanding-window training, validation, and test periods. The regime model predicts next-month bear labels using only lagged information and is evaluated out of sample. The stock-level alpha model uses rolling training windows and predicts one month ahead. The final portfolio is evaluated over an out-of-sample backtest and across multiple active-budget specifications. The empirical design therefore emphasizes predictive discipline, benchmark-relative implementation, and robustness rather than in-sample anomaly discovery.
+
+Overall, the existing literature supports the individual components of the proposed framework but leaves room for an integrated index-enhancement application. The factor literature motivates the value, profitability, investment, and momentum sleeves. The predictability and factor-timing literature motivates dynamic allocation with shrinkage and validation. The regime-switching literature motivates stress-aware factor adjustments. The machine-learning asset-pricing literature motivates nonlinear residual alpha prediction. The active-management literature motivates evaluating the final portfolio through tracking error, information ratio, active share, turnover, drawdown, and Sharpe ratio. The contribution of this thesis is to combine these strands into a coherent S\&P 500 benchmark-relative enhancement framework that preserves benchmark exposure while allowing controlled active tilts from factor allocation, regime conditioning, and residual stock selection.
+
+%-------------------------------------------------------------------------------
+\section{Theoretical Framework}
+
+The theoretical framework links four strands of asset-pricing and portfolio-choice theory: benchmark-relative active management, multi-factor return decomposition, time-varying expected returns, and conditional alpha prediction. The purpose is not to build an unconstrained stock-picking strategy, but to explain how a portfolio can remain close to the S\&P 500 while taking deliberate active positions when factor, regime, or stock-level information suggests a positive expected payoff.
+
+\subsection{Index Enhancement as Benchmark-Relative Active Management}
+
+Index enhancement starts from a benchmark portfolio rather than from an unconstrained opportunity set. Let \(b_t\) denote the benchmark weights, \(w_t\) the enhanced portfolio weights, and \(r_{t+1}\) the vector of next-period stock returns. The benchmark return and enhanced portfolio return are
+\begin{align}
+    R_{b,t+1} &= b_t' r_{t+1}, \\
+    R_{p,t+1} &= w_t' r_{t+1}.
+\end{align}
+The active return is therefore
+\begin{equation}
+    R_{p,t+1} - R_{b,t+1} = (w_t-b_t)'r_{t+1}.
+\end{equation}
+This representation makes the objective of index enhancement different from pure return maximization. The relevant question is whether active weights \(a_t=w_t-b_t\) generate a positive active return per unit of benchmark-relative risk. In empirical terms, this is measured by tracking error and the information ratio. This benchmark-relative view is consistent with modern portfolio theory, where portfolio choice is evaluated through the trade-off between expected return and risk \parencite{markowitz1952}, and with active-management theory, where alpha must be evaluated relative to the active risk taken to obtain it \parencite{treynor1973, grinold1989, sharpe1991}. The strategy is therefore successful only if the active components improve risk-adjusted benchmark-relative performance, not merely if they increase raw return.
+
+\subsection{Factor-Based Return Decomposition}
+
+The first theoretical layer is a factor model. For stock \(n\) in month \(t\), returns can be decomposed into systematic factor exposure and an idiosyncratic component:
+\begin{equation}
+    r_{n,t} = \sum_{k=1}^{K}\beta_{n,k,t} f_{k,t} + \epsilon_{n,t},
+    \label{eq:factor_decomposition}
+\end{equation}
+where \(f_{k,t}\) is the return on factor \(k\), \(\beta_{n,k,t}\) is stock \(n\)'s exposure to that factor, and \(\epsilon_{n,t}\) is the residual return not explained by the factor structure. This formulation follows the logic of equilibrium and empirical asset-pricing models. The CAPM formalizes the role of systematic market risk \parencite{sharpe1964}, while the Fama-French and Carhart models show that value, size, profitability, investment, and momentum-related factors capture important cross-sectional return patterns beyond the market portfolio \parencite{fama1993common, carhart1997persistence, fama2015five}.
+
+The factors used in this study are economically motivated by this literature. Earnings yield is a value signal, related to the broad evidence that valuation ratios help explain expected returns. Gross profitability follows the evidence that more profitable firms earn higher average returns even after controlling for valuation \parencite{novymarx2013}. Investment is motivated by investment-based asset pricing, where firms with conservative investment policies tend to earn different expected returns from firms with aggressive investment policies \parencite{fama2015five, hou2015digesting}. Momentum is motivated by the empirical finding that past winners tend to outperform past losers over intermediate horizons \parencite{jegadeesh1993returns, carhart1997persistence}. Factor sleeves constructed from these signals provide the systematic building blocks of the index-enhancement strategy.
+
+\subsection{Dynamic Factor Timing}
+
+If expected factor premia were constant, a fixed long-run factor allocation would be sufficient. The factor-timing component is motivated by the alternative view that expected returns and risk premia vary over time. Conditional asset-pricing research shows that predictable variation in returns can be related to changing economic conditions and time-varying risk premia \parencite{ferson1991variation, cochrane2011discount}. In this framework, factor timing can be represented as
+\begin{equation}
+    \mathbb{E}_{t}\!\left[f_{t+1}\right] = \mu_f(z_t),
+\end{equation}
+where \(z_t\) contains lagged factor, market, and macro-financial information. The portfolio then chooses factor exposures according to the conditional expectation of future factor returns rather than only according to their unconditional historical averages.
+
+The economic interpretation is straightforward. A value, profitability, investment, or momentum factor may have a positive long-run premium, but its expected payoff can still vary across monetary, volatility, valuation, or business-cycle environments. Dynamic factor timing therefore attempts to allocate more active risk to factors with stronger conditional expected returns and less active risk to factors with weaker conditional expected returns. This connects the empirical implementation to the broader asset-pricing idea that discount rates and expected returns are state-dependent rather than fixed constants.
+
+\subsection{Regime Detection}
+
+The regime detection component provides a second layer of conditioning. Financial markets often behave differently in normal and stressed environments: volatility rises, correlations increase, and expected returns may shift. A regime model formalizes this by introducing an unobserved market state \(s_t\), such as a normal regime or a bear-market regime. Following the regime-switching tradition of \textcite{hamilton1989new}, the state is not directly observed but inferred from market and macro-financial variables.
+
+In this study, the regime signal can be written as a conditional bear-market probability:
+\begin{equation}
+    p_t = \Pr(s_t=\text{bear}\mid z_{t-1}).
+\end{equation}
+The role of \(p_t\) is not to replace the factor model, but to adjust the aggressiveness or direction of active exposures when the estimated market environment changes. This is theoretically justified because regime shifts can alter the joint distribution of returns and therefore the optimal portfolio choice. Prior work on regime-dependent asset allocation shows that portfolio weights can change materially across market states and that ignoring regimes may lead to suboptimal allocation decisions \parencite{ang2002international, guidolin2007asset}. Within an index-enhancement setting, regime detection is especially relevant because the strategy must control downside risk and tracking error relative to the benchmark.
+
+\subsection{Conditional Alpha Prediction}
+
+The final theoretical layer is stock-level alpha prediction. Equation~\eqref{eq:factor_decomposition} separates systematic factor returns from residual stock-specific returns. If the factor model fully captures expected returns, then the conditional expectation of the residual should be zero:
+\begin{equation}
+    \mathbb{E}_{t-1}[\epsilon_{n,t}] = 0.
+\end{equation}
+However, in an empirical setting, firm-level characteristics and analyst information may contain information about future residual returns. Following the structure in the research design, the residual component can be modeled as
+\begin{equation}
+    \epsilon_{n,t} = m(x_{n,t-1}) + \nu_{n,t},
+\end{equation}
+where \(x_{n,t-1}\) denotes lagged stock-level predictors, \(m(\cdot)\) is the conditional alpha function, and \(\nu_{n,t}\) is an unpredictable error term. The predicted residual alpha is therefore
+\begin{equation}
+    \alpha_{n,t\mid t-1}
+    = \mathbb{E}[\epsilon_{n,t}\mid x_{n,t-1}]
+    = m(x_{n,t-1}).
+\end{equation}
+This formulation is important because it distinguishes alpha prediction from factor timing. Factor timing predicts systematic factor payoffs; alpha prediction targets the residual component after accounting for factor exposure. Machine-learning methods are useful here because the function \(m(\cdot)\) may be nonlinear and may involve interactions among valuation, profitability, momentum, investment, and analyst-related variables. Empirical asset-pricing evidence shows that machine-learning models can improve return prediction by capturing nonlinearities and predictor interactions that are difficult to represent in linear models \parencite{gu2020empirical}. The XGBoost model used in this project is consistent with this motivation because gradient-boosted trees are designed to approximate flexible nonlinear prediction functions \parencite{chen2016xgboost}.
+
+\subsection{Integrated Framework}
+
+The complete index-enhancement framework can be interpreted as a layered active-weight model:
+\begin{equation}
+    a_t = a^{\mathrm{factor}}_t + a^{\mathrm{regime}}_t + a^{\mathrm{alpha}}_t,
+\end{equation}
+where \(a^{\mathrm{factor}}_t\) captures long-run and timed factor exposures, \(a^{\mathrm{regime}}_t\) adjusts those exposures according to the estimated market state, and \(a^{\mathrm{alpha}}_t\) tilts individual stocks according to predicted residual alpha. The benchmark constraint remains central: these active weights are evaluated through their contribution to active return, tracking error, turnover, drawdown, and information ratio. The theoretical claim tested in the empirical analysis is therefore that a disciplined combination of systematic factor premia, regime-aware risk control, and conditional residual alpha can improve the S\&P 500 benchmark without abandoning its broad index-like exposure.
+
+%-------------------------------------------------------------------------------
+\section{Methodology}
+
+\subsection{Research Design}
+
+The study uses an out-of-sample backtesting design. At each rebalancing date, the models are estimated using only information available up to that point, and predictions are evaluated on subsequent realized returns. This structure is intended to reduce look-ahead bias and to approximate a feasible investment process.
+
+\subsection{Data Collection}
+
+The analysis uses S\&P 500 constituent-level data, firm characteristics, factor returns, macro-financial variables, VIX data, and analyst forecast information. These inputs are used to construct benchmark returns, factor sleeves, regime indicators, and stock-level alpha forecasts.
+
+\subsection{Data Preparation and Signal Construction}
+
+Firm-level signals are constructed for earnings yield, gross profitability, investment, and momentum. The dataset is aligned at a monthly frequency, with return realizations shifted so that predictive variables precede the returns they are used to forecast.
+
+\subsection{Factor Timing Model}
+
+Factor sleeves are formed from the cross-section of S\&P 500 stocks. A dynamic timing model then allocates across the factor sleeves using historical factor performance and selected predictors. The timed allocation is compared against a long-run factor allocation benchmark.
+
+\subsection{Regime Detection Model}
+
+Market regimes are estimated using a logistic classification framework based on macro-financial and market-state variables. The resulting bear-market probability is used to identify periods in which the portfolio should adjust its active factor exposure.
+
+\subsection{Alpha Prediction Model}
+
+Stock-level alpha is estimated using a machine-learning regression model trained on firm characteristics and analyst-related variables. The predicted alpha signal is used as an overlay that strengthens selected active positions while preserving the structure of the index-enhancement portfolio.
+
+\subsection{Portfolio Construction and Evaluation}
+
+The final index-enhancement portfolios are evaluated against the S\&P 500 benchmark using annualized return, volatility, Sharpe ratio, maximum drawdown, tracking error, information ratio, turnover, and active share.
+
+%-------------------------------------------------------------------------------
+\section{Results}
+
+\subsection{Factor Timing Results}
+
+This section reports the performance of the long-run factor allocation and the dynamic factor timing strategy. The analysis should compare realized returns, risk-adjusted performance, and tracking error relative to the S\&P 500 benchmark.
+
+\subsection{Regime Detection Results}
+
+This section evaluates whether the regime detection model identifies meaningful market states and whether regime-aware portfolio adjustments improve downside control or risk-adjusted performance.
+
+\subsection{Alpha Prediction Results}
+
+This section reports the out-of-sample performance of the pure alpha predictor, including information coefficients and the return spread between high- and low-predicted-alpha stocks.
+
+\subsection{Index Enhancement Performance}
+
+This section compares the benchmark, long-run factor portfolio, factor-timed portfolio, regime-aware portfolio, and alpha-enhanced portfolio. The comparison should focus on whether the final strategy improves return and information ratio without excessive tracking error or turnover.
+
+%-------------------------------------------------------------------------------
+\section{Discussion}
+
+The results should be interpreted in light of model uncertainty, transaction costs, turnover constraints, and the risk of overfitting. Particular attention should be paid to whether performance improvements are robust across regimes and whether the alpha overlay adds value beyond factor timing alone.
+
+%-------------------------------------------------------------------------------
+\section{Conclusion}
+
+This report develops and evaluates an S\&P 500 index-enhancement framework that combines regime detection, dynamic factor timing, and machine-learning alpha prediction. The conclusion should summarize the empirical findings, answer the research question, and discuss the practical relevance and limitations of the proposed strategy.
+
+
+%-------------------------------------------------------------------------------
+\printbibliography[heading=bibintoc, title={References}]
+
+%-------------------------------------------------------------------------------
+\end{document}

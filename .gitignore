@@ -1,0 +1,37 @@
+# Local data and generated analysis outputs
+/data_raw/
+/data_processed/
+/alpha_out/
+/factor_timing_out/
+/regime_out/
+
+# Python and notebook runtime artifacts
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# macOS/editor files
+.DS_Store
+
+# LaTeX build artifacts
+/latex/*.aux
+/latex/*.bcf
+/latex/*.bbl
+/latex/*.blg
+/latex/*.fdb_latexmk
+/latex/*.fls
+/latex/*.log
+/latex/*.out
+/latex/*.run.xml
+/latex/*.synctex.gz
+/latex/*.toc
+/latex/*.atfi
+/latex/main.pdf
