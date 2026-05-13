@@ -34,4 +34,3 @@ env/
 /latex/*.synctex.gz
 /latex/*.toc
 /latex/*.atfi
-/latex/main.pdf

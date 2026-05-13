@@ -221,31 +221,249 @@ where \(a^{\mathrm{factor}}_t\) captures long-run and timed factor exposures, \(
 
 \subsection{Research Design}
 
-The study uses an out-of-sample backtesting design. At each rebalancing date, the models are estimated using only information available up to that point, and predictions are evaluated on subsequent realized returns. This structure is intended to reduce look-ahead bias and to approximate a feasible investment process.
+The empirical design follows a monthly, out-of-sample index-enhancement process. At each formation month \(t\), the strategy observes S\&P 500 constituent information, factor returns, macro-financial variables, regime indicators, and analyst forecast variables that are available at or before month-end \(t\). It then forms active positions for the next realized month \(t+1\). The notation follows the theoretical framework. The S\&P 500 benchmark weights are denoted by \(b_t\), enhanced portfolio weights by \(w_t\), active weights by \(a_t=w_t-b_t\), and the vector of next-month stock returns by \(r_{t+1}\). The final portfolio is evaluated through the benchmark-relative return
+\begin{equation}
+    R_{p,t+1}-R_{b,t+1}=(w_t-b_t)'r_{t+1}.
+\end{equation}
+
+The methodology is organized in four sequential layers. First, benchmark weights and four characteristic-based factor sleeves are constructed within the S\&P 500 universe. Second, a dynamic factor-timing model forms time-varying long-only factor weights from lagged factor and macro-financial predictors. Third, a supervised bear-market probability provides a mild regime-rotation adjustment to those factor weights. Fourth, a stock-level machine-learning model predicts factor-adjusted residual returns and supplies a constrained same-side alpha overlay. All model fitting, standardization, hyperparameter selection, and portfolio decisions are performed using information available before the relevant out-of-sample return is realized.
 
 \subsection{Data Collection}
 
-The analysis uses S\&P 500 constituent-level data, firm characteristics, factor returns, macro-financial variables, VIX data, and analyst forecast information. These inputs are used to construct benchmark returns, factor sleeves, regime indicators, and stock-level alpha forecasts.
+The stock-level sample is constructed from standard U.S. equity and accounting databases accessed through Wharton Research Data Services (WRDS). The investment universe is the historical S\&P 500 constituent universe, with membership start and end dates used to define the investable set in each month. Security returns and market information are obtained from the CRSP monthly stock and event files. CRSP provides the permanent security identifier \texttt{permno}, the permanent company identifier \texttt{permco}, ticker, CUSIP, SIC industry code, monthly holding-period returns, returns excluding distributions, prices, and shares outstanding. Market equity is computed from CRSP price and shares outstanding and is used both to reconstruct benchmark weights and to form value-weighted factor sleeves. Using historical index membership rather than a current constituent list is important because it reduces survivorship bias in the backtest.
+
+Firm characteristics are obtained from Compustat North America and the WRDS Financial Ratios Suite, linked to CRSP securities through the CRSP/Compustat Merged (CCM) link. The characteristic variables used in the factor and alpha layers are book-to-market equity, earnings-to-price excluding extraordinary items, earnings-to-price including extraordinary items, cash-flow-to-price, and gross profitability. The investment signal is built from Compustat total assets as an asset-growth measure and then transformed so that larger values represent more conservative investment behavior. Accounting variables are assigned to stock-month observations using their WRDS public date, or the corresponding reporting availability date for the investment measure, so that accounting information enters the model only after it would have been observable to investors.
+
+Analyst forecast information is obtained from the Institutional Brokers' Estimate System (I/B/E/S) Summary History database through WRDS. The thesis uses consensus EPS forecast records, identified by the I/B/E/S statistical period date \texttt{STATPERS}, forecast period indicator \texttt{FPI}, forecast period end date \texttt{FPEDATS}, CUSIP, and ticker. The raw I/B/E/S variables include the number of analysts, the number of upward and downward estimate revisions, consensus mean and median forecasts, forecast standard deviation, and the highest and lowest forecasts. These data are linked to the stock panel primarily by CUSIP and, when needed, by ticker. For each stock-month, the last available \texttt{STATPERS} observation is retained, preserving the information set available at the end of the formation month.
+
+The market and macro-financial variables come from publicly used factor and macroeconomic sources. Monthly and daily Fama-French five-factor data from Kenneth French's data library provide the market excess return and risk-free rate; the monthly data are used to construct market total returns, while the daily data are aggregated to monthly realized market volatility. Volatility-state variables are constructed from CBOE VIX data, including month-end VIX, monthly averages, changes, and daily aggregates. The macro predictors are constructed from Federal Reserve Economic Data series, including Treasury constant-maturity yields, CPI inflation, and Moody's Baa corporate bond yields. These series are used to form the one-year real yield, yield-curve slope, yield change, credit spread, lagged inflation, and trailing market excess return.
+
+All series are converted to month-end timestamps. For stock \(n\), the realized return \(r_{n,t+1}\) is defined as the next monthly \texttt{ret} observation only when the security has a continuous next-month record. If the next available date is not exactly one month after \(t\), the next return is set to missing. This convention prevents jumps across delistings, gaps, or index-membership discontinuities from entering the prediction target.
 
 \subsection{Data Preparation and Signal Construction}
 
-Firm-level signals are constructed for earnings yield, gross profitability, investment, and momentum. The dataset is aligned at a monthly frequency, with return realizations shifted so that predictive variables precede the returns they are used to forecast.
+The market-capitalization-weighted benchmark is reconstructed directly from the constituent panel. For each formation month \(t\), benchmark weights are
+\begin{equation}
+    b_{n,t} =
+    \frac{\mathrm{ME}_{n,t}}{\sum_{i\in\mathcal{U}_t}\mathrm{ME}_{i,t}},
+\end{equation}
+where \(\mathcal{U}_t\) is the set of S\&P 500 constituents with positive market equity and valid next-month returns. The benchmark return is therefore
+\begin{equation}
+    R_{b,t+1} = \sum_{n\in\mathcal{U}_t} b_{n,t} r_{n,t+1}.
+\end{equation}
+
+Four stock-level signals are used to form factor sleeves. Value is measured by earnings yield, \(s^{\mathrm{EY}}_{n,t}=\mathrm{ep\_exi}_{n,t}\). Profitability is measured by gross profitability, \(s^{\mathrm{GP}}_{n,t}=\mathrm{gprof}_{n,t}\). Conservative investment is measured by \(s^{\mathrm{INV}}_{n,t}=\mathrm{inv\_conservative}_{n,t}\), so that higher values correspond to more conservative investment. Momentum is computed from lagged returns as
+\begin{equation}
+    s^{\mathrm{MOM}}_{n,t}
+    = \prod_{j=1}^{11}(1+r_{n,t-j}) - 1,
+\end{equation}
+using only continuous monthly return histories and excluding the formation-month return. The four factor returns are collected in
+\begin{equation}
+    f_{t+1}
+    =
+    \left(
+    f^{\mathrm{EY}}_{t+1},
+    f^{\mathrm{GP}}_{t+1},
+    f^{\mathrm{INV}}_{t+1},
+    f^{\mathrm{MOM}}_{t+1}
+    \right)'.
+\end{equation}
+
+For each signal \(k\in\{\mathrm{EY},\mathrm{GP},\mathrm{INV},\mathrm{MOM}\}\), stocks are sorted cross-sectionally each month. The top 30\% and bottom 30\% by signal rank are selected by count, provided that the month contains at least 20 usable stocks and the top and bottom groups do not overlap. Each side is value-weighted using market equity. The factor sleeve return is the top-leg return minus the bottom-leg return:
+\begin{equation}
+    f^k_{t+1}
+    =
+    \sum_{n\in H^k_t} \frac{\mathrm{ME}_{n,t}}{\sum_{i\in H^k_t}\mathrm{ME}_{i,t}} r_{n,t+1}
+    -
+    \sum_{n\in L^k_t} \frac{\mathrm{ME}_{n,t}}{\sum_{i\in L^k_t}\mathrm{ME}_{i,t}} r_{n,t+1},
+\end{equation}
+where \(H^k_t\) and \(L^k_t\) are the high- and low-signal groups. This construction yields both factor returns and exact stock-level factor active vectors \(q^k_t\), where high-signal stocks receive positive value-weighted entries, low-signal stocks receive negative value-weighted entries, and middle stocks receive zero. Hence \(f^k_{t+1}=(q^k_t)'r_{t+1}\). These exact active vectors are later combined with the estimated factor weights to form benchmark-relative stock-level tilts.
 
 \subsection{Factor Timing Model}
 
-Factor sleeves are formed from the cross-section of S\&P 500 stocks. A dynamic timing model then allocates across the factor sleeves using historical factor performance and selected predictors. The timed allocation is compared against a long-run factor allocation benchmark.
+The dynamic factor-timing model follows the factor-interaction logic of \textcite{northerntrust2025dft} and \textcite{lehnherr2025optimal}, but adapts it to a benchmark-relative S\&P 500 index-enhancement setting. The timing problem is not treated as an unconstrained long-short strategy. Instead, the model estimates time-varying factor scores, clips negative factor allocations to zero, and normalizes the remaining positive exposure so that the final factor allocation is long-only.
+
+For each factor \(k\), three factor-specific predictors are constructed using only lagged information: the previous three-month compounded factor return, the previous twelve-month compounded factor return, and the previous three-month factor-return volatility. Denote these variables by \(c_{k,t}\). The macro-financial predictor vector \(m_t\) contains lagged one-year real yield, yield slope, yield change, credit spread, and trailing three-month market excess return. The full timing-information vector is therefore \(z_t=(c_{1,t}',\ldots,c_{K,t}',m_t')'\). All timing predictors are standardized using the mean and standard deviation estimated only from the current training sample; the same transformation is then applied to validation and test observations.
+
+The model creates factor interactions by multiplying each realized factor return by its lagged predictors. For factor \(k\), the interaction terms are \(f^k_{t+1}c_{k,t}\) and \(f^k_{t+1}m_t\), augmented by the un-interacted factor return \(f^k_{t+1}\). Stacking all factors gives the interaction vector \(g_{t+1}\), with dimension \(M=K(1+L+J)\), where \(K=4\), \(L=3\) factor-specific predictors, and \(J\) macro predictors. The training sample estimates the mean vector \(\mu_g\) and covariance matrix \(\Sigma_g\) of these factor interactions.
+
+The static long-run factor allocation is estimated first. Using the training sample of factor returns, define
+\begin{equation}
+    a^{\mathrm{LT}} =
+    \left(\Sigma_f+\eta I\right)^{-1}\mu_f,
+    \qquad \eta=10^{-4},
+\end{equation}
+where \(\mu_f\) and \(\Sigma_f\) are the training-sample mean vector and covariance matrix of the four factor returns. This long-run allocation supplies the economic prior: factor premia are assumed to have a stable long-run component, but short-run timing variables may justify deviations when supported by the data.
+
+The timing coefficient vector for a given shrinkage value \(\lambda\) is
+\begin{equation}
+    \widehat{\theta}_{\lambda}
+    =
+    \left(\Sigma_g+\lambda I+10^{-8}I\right)^{-1}
+    \left(\mu_g+\lambda \theta_0\right).
+    \label{eq:timing_shrinkage}
+\end{equation}
+The prior vector \(\theta_0\) assigns the long-run factor weights \(a^{\mathrm{LT}}\) to the un-interacted factor-return terms and zero to all interaction terms. Thus, as \(\lambda\) becomes large, the timing model converges to the long-run factor allocation; as \(\lambda\) approaches zero, the model becomes more data-driven and closer to an unconstrained interaction-based mean-variance solution. This is the central shrinkage mechanism: it allows conditional factor timing while discouraging unstable responses to noisy predictors.
+
+For a test month, the fitted interaction coefficients are rotated back into raw factor scores:
+\begin{equation}
+    \tilde{\omega}^{\mathrm{FT}}_{k,t}
+    =
+    \widehat{\theta}_{k,0}
+    + \widehat{\theta}_{k,c}'c_{k,t}
+    + \widehat{\theta}_{k,m}'m_t.
+\end{equation}
+The long-only timing weights are then
+\begin{equation}
+    \omega^{\mathrm{FT}}_{k,t}
+    =
+    \frac{\max(\tilde{\omega}^{\mathrm{FT}}_{k,t},0)}
+    {\sum_{\ell=1}^{K}\max(\tilde{\omega}^{\mathrm{FT}}_{\ell,t},0)},
+\end{equation}
+with equal weights used only if all raw scores are non-positive. The same clipping and normalization rule is applied to \(a^{\mathrm{LT}}\) to obtain \(\omega^{\mathrm{LT}}_t\).
+
+The out-of-sample timing design uses an expanding training window of 240 months, a 12-month validation window, and a one-month test window. The test window then advances by one month. Candidate shrinkage values are selected from
+\[
+    \lambda \in
+    \{0,10^{-4},3\cdot10^{-4},10^{-3},\ldots,100000\}.
+\]
+For each expanding-window iteration, the model computes validation returns for all candidate \(\lambda\)'s. The selected \(\lambda\) is the value that maximizes cumulative validation Sharpe ratio using all validation observations accumulated up to that point. The selected timing model is then applied to the next out-of-sample month. If the macro-complete sample is too short to support the required train-validation-test split, the implementation falls back to a factor-only timing model.
 
 \subsection{Regime Detection Model}
 
-Market regimes are estimated using a logistic classification framework based on macro-financial and market-state variables. The resulting bear-market probability is used to identify periods in which the portfolio should adjust its active factor exposure.
+The regime layer estimates a next-month bear-market probability \(p_t=\Pr(s_{t+1}=\mathrm{bear}\mid z^R_t)\). Its purpose is not to time the equity market aggressively. Instead, it introduces a mild factor-composition adjustment that is economically consistent with stress environments: in high bear-probability states, the strategy reduces value and momentum exposure and increases profitability and conservative-investment exposure.
+
+The regime dataset is built from monthly market returns, daily realized market volatility, VIX measures, and macro-financial variables. Monthly Fama-French market data provide \(R^{M}_{t}\), the market total return, as the sum of market excess return and the risk-free rate. From this series the model constructs one-, three-, six-, and twelve-month market returns, three-month downside volatility, six- and twelve-month drawdowns, and a cumulative price proxy. Daily Fama-French data are aggregated into monthly realized volatility, while VIX data supply monthly end-of-month levels and daily monthly aggregates. Macro variables are mapped into real-time features: term spread, yield change, credit spread, one-year real yield, and lagged inflation.
+
+Two complementary bear labels are constructed. The first is a price-based rule. A bear state begins when market wealth falls at least 15\% from its running peak and ends after a 10\% recovery from the trough, with a minimum two-month run length imposed to avoid one-month state flips. The second is a rolling statistical stress label. Each stress component is converted into a past-only rolling z-score using a 120-month window and at least 60 months of history. Higher stress corresponds to lower one- and three-month market returns, higher realized volatility, higher downside volatility, larger drawdowns, higher VIX, wider credit spreads, and a lower term spread. The standardized components are averaged into a composite stress score. The statistical state enters bear when this score exceeds its past-only 70th percentile and exits when it falls below its past-only 45th percentile, again with a minimum two-month run length.
+
+The supervised target is the next-month price-based bear label,
+\begin{equation}
+    y^R_{t+1}=\mathbf{1}\{s_{t+1}=\mathrm{bear}\},
+\end{equation}
+while the statistical label is used to define observation confidence. If the price-based and statistical labels agree, the observation receives training weight one; if they disagree, it receives weight 0.25. This weighting scheme preserves the economically interpretable drawdown-based label while reducing the influence of ambiguous months.
+
+The probabilistic model is elastic-net logistic regression:
+\begin{equation}
+    p_t =
+    \Lambda\!\left(\gamma_0+\gamma' z^R_t\right),
+\end{equation}
+where \(\Lambda(\cdot)\) is the logistic link. The model starts with 180 months of training data and then expands one month at a time. Within each training window, feature selection and hyperparameter selection are performed without using future observations. Candidate variables are grouped into market, rates, credit, volatility, and inflation blocks. Core features are always retained when they have at least 80\% non-missing coverage, and within each block the model keeps at most two additional predictors ranked by absolute training-sample correlation with the target. Missing values are filled using training-sample medians, and predictors are standardized with a scaler fitted only on the training window. The regularization grid searches \(C\in\{0.03,0.10,0.30,1.0,3.0\}\) and \(l_1\)-ratio \(\in\{0,0.25,0.50,0.75,1.00\}\), using three expanding time-series validation folds of 24 months and weighted log loss. The final model is refit on the full training window and produces one out-of-sample probability \(p_t\).
+
+The probability \(p_t\) is mapped into a continuous regime-rotation scalar \(h_t\in[-1,1]\). A neutral band of 0.10 around 0.5 is imposed:
+\begin{equation}
+    h_t =
+    \begin{cases}
+    0, & |p_t-0.5|\leq 0.10,\\
+    \mathrm{sign}(p_t-0.5)
+    \dfrac{|p_t-0.5|-0.10}{0.40}, & |p_t-0.5|>0.10.
+    \end{cases}
+\end{equation}
+Let \(d=(-1,+1,+1,-1)'\) correspond to earnings yield, gross profitability, investment, and momentum. The regime-adjusted factor weights are
+\begin{equation}
+    \omega^{\mathrm{RR}}_{k,t}
+    =
+    \frac{
+    \omega^{\mathrm{FT}}_{k,t}\exp(0.25 h_t d_k)
+    }{
+    \sum_{\ell=1}^{K}\omega^{\mathrm{FT}}_{\ell,t}\exp(0.25 h_t d_{\ell})
+    }.
+\end{equation}
+Thus, a high bear probability mechanically reduces value and momentum weights and increases profitability and conservative-investment weights; a strong bull signal does the reverse. The exponential form keeps weights positive and makes the regime layer a smooth rotation rather than a discrete switch.
 
 \subsection{Alpha Prediction Model}
 
-Stock-level alpha is estimated using a machine-learning regression model trained on firm characteristics and analyst-related variables. The predicted alpha signal is used as an overlay that strengthens selected active positions while preserving the structure of the index-enhancement portfolio.
+The alpha layer predicts stock-specific residual returns rather than raw returns. This distinction is essential because the preceding layers already introduce systematic exposure to value, profitability, investment, and momentum. Predicting raw returns would risk double-counting these systematic premia. The target is therefore the component of next-month stock return that is not explained by the benchmark and the four constructed factor sleeves.
+
+For each stock \(n\), rolling factor betas are estimated using a 60-month window and at least 36 valid observations. The regression uses no intercept:
+\begin{equation}
+    r_{n,\tau}
+    =
+    \beta_{n,M,t} R_{b,\tau}
+    + \beta_{n,\mathrm{EY},t} f^{\mathrm{EY}}_{\tau}
+    + \beta_{n,\mathrm{GP},t} f^{\mathrm{GP}}_{\tau}
+    + \beta_{n,\mathrm{INV},t} f^{\mathrm{INV}}_{\tau}
+    + \beta_{n,\mathrm{MOM},t} f^{\mathrm{MOM}}_{\tau}
+    + u_{n,\tau},
+\end{equation}
+for \(\tau\) in the rolling estimation window ending at \(t\). The same estimated beta vector is used to remove systematic exposure from both the current residual and the next-month target. The current residual is
+\begin{equation}
+    \epsilon_{n,t}
+    =
+    r_{n,t}
+    -
+    \widehat{\beta}_{n,M,t}R_{b,t}
+    -
+    \sum_{k=1}^{K}\widehat{\beta}_{n,k,t}f^k_t,
+\end{equation}
+and the next-month residual target is
+\begin{equation}
+    \epsilon_{n,t+1}
+    =
+    r_{n,t+1}
+    -
+    \widehat{\beta}_{n,M,t}R_{b,t+1}
+    -
+    \sum_{k=1}^{K}\widehat{\beta}_{n,k,t}f^k_{t+1}.
+\end{equation}
+Within each realized month, \(\epsilon_{n,t+1}\) is winsorized at the 1st and 99th percentiles and standardized cross-sectionally. The machine-learning target is this standardized residual, denoted \(\epsilon^{z}_{n,t+1}\).
+
+The predictor vector \(x_{n,t}\) contains six groups of variables. The first group contains firm characteristics: value, gross profitability, conservative investment, momentum, and log market equity. In the alpha layer, the value signal is earnings yield with book-to-market used as a fallback when earnings yield is unavailable. The second group contains rolling factor exposures: \(\widehat{\beta}_{n,M,t}\), \(\widehat{\beta}_{n,\mathrm{EY},t}\), \(\widehat{\beta}_{n,\mathrm{GP},t}\), \(\widehat{\beta}_{n,\mathrm{INV},t}\), and \(\widehat{\beta}_{n,\mathrm{MOM},t}\). The third group contains historical residual information: one-month residual, three- and six-month cumulative residuals, and three- and six-month residual volatility.
+
+The fourth group comes from IBES analyst data. EPS forecast records are retained, the main forecast horizon is selected by the first available priority among FPI 1, FPI 2, and FPI 0, and the last \texttt{STATPERS} observation is kept for each stock-month. Analyst records are merged to the stock panel first by eight-character CUSIP and then, for remaining unmatched rows, by ticker. The constructed variables are analyst coverage \(\log(1+\mathrm{NUMEST})\), forecast breadth \((\mathrm{NUMUP}-\mathrm{NUMDOWN})/\mathrm{NUMEST}\), relative forecast dispersion \(\mathrm{STDEV}/|\mathrm{MEANEST}|\), relative forecast range \((\mathrm{HIGHEST}-\mathrm{LOWEST})/|\mathrm{MEANEST}|\), and one- and three-month revisions in both mean and median forecasts.
+
+The prediction model is XGBoost regression:
+\begin{equation}
+    \widehat{\alpha}_{n,t}
+    =
+    \widehat{m}(x_{n,t})
+    \approx
+    \mathbb{E}_t[\epsilon^z_{n,t+1}].
+\end{equation}
+The rolling alpha backtest uses 120 training months and a one-month test window. A month is skipped if the training set has fewer than 2,000 stock-month observations or if the test month has fewer than 50 stocks. XGBoost is estimated with 200 trees, maximum depth 3, learning rate 0.05, subsampling and column subsampling of 0.7, minimum child weight 100, \(L_2\) regularization 10, and a squared-error objective. Missing feature values are handled internally by the tree model. Training rows are reweighted so that each training month contributes approximately equal total weight, preventing months with more constituents from dominating the fit.
 
 \subsection{Portfolio Construction and Evaluation}
 
-The final index-enhancement portfolios are evaluated against the S\&P 500 benchmark using annualized return, volatility, Sharpe ratio, maximum drawdown, tracking error, information ratio, turnover, and active share.
+The final portfolios translate factor and alpha signals into exact benchmark-relative holdings. Let \(q^k_t\) denote the exact active vector for factor sleeve \(k\). The long-run, factor-timed, and regime-rotated active vectors are
+\begin{align}
+    a^{\mathrm{LT}}_t &= \sum_{k=1}^{K}\omega^{\mathrm{LT}}_{k,t}q^k_t,\\
+    a^{\mathrm{FT}}_t &= \sum_{k=1}^{K}\omega^{\mathrm{FT}}_{k,t}q^k_t,\\
+    a^{\mathrm{RR}}_t &= \sum_{k=1}^{K}\omega^{\mathrm{RR}}_{k,t}q^k_t.
+\end{align}
+For active budget \(B\in\{0.25,0.30,0.40,0.50,0.75,1.00\}\), the base enhanced portfolios are formed as
+\begin{equation}
+    w^{j}_{t,B}
+    =
+    \mathcal{N}_{+}\!\left(b_t+B a^j_t\right),
+    \qquad
+    j\in\{\mathrm{LT},\mathrm{FT},\mathrm{RR}\},
+\end{equation}
+where \(\mathcal{N}_{+}(\cdot)\) clips negative stock weights to zero and renormalizes the remaining weights to sum to one. This rule enforces long-only implementation while preserving the benchmark-relative interpretation of the active vectors.
+
+The alpha overlay is applied only on top of the regime-rotated active vector. Predicted alphas \(\widehat{\alpha}_{n,t}\) are winsorized within each month, standardized cross-sectionally, filled with zero if missing, and clipped to the interval \([-3,3]\). The overlay is same-side. Among stocks with positive \(a^{\mathrm{RR}}_{n,t}\), only the top 10\% by predicted alpha are eligible for additional positive weight; among stocks with negative \(a^{\mathrm{RR}}_{n,t}\), only the bottom 10\% by predicted alpha are eligible for additional negative active exposure. The selected long side receives total overlay mass \(+0.5\), allocated in proportion to the existing positive active vector, while the selected short side receives total overlay mass \(-0.5\), allocated in proportion to the absolute value of the existing negative active vector. The overlay is then demeaned to be zero-sum and L1-normalized. Denote it by \(o_t\). The full portfolio is
+\begin{equation}
+    w^{\mathrm{Full}}_{t,B}
+    =
+    \mathcal{N}_{+}\!\left(
+    w^{\mathrm{RR}}_{t,B}
+    + 1.5B\,o_t
+    \right).
+\end{equation}
+This construction allows the machine-learning signal to strengthen existing benchmark-relative views but prevents it from becoming an independent long-short stock-selection portfolio.
+
+The empirical comparison includes the S\&P 500 benchmark, the long-run factor portfolio (LT), the dynamic factor-timing portfolio (FT), the factor-timing portfolio with regime rotation (FT + RR), and the full model with residual alpha overlay (FT + RR + Alpha). Monthly portfolio returns are computed from realized next-month stock returns. Active returns are portfolio returns minus benchmark returns. Annualized return is computed from compounded monthly wealth; annualized volatility is monthly standard deviation multiplied by \(\sqrt{12}\); and the Sharpe ratio is annualized mean return divided by annualized volatility. Maximum drawdown is computed from cumulative wealth. Tracking error is the annualized standard deviation of active returns, and the information ratio is annualized mean active return divided by tracking error. Monthly turnover is
+\begin{equation}
+    \mathrm{Turnover}_t
+    =
+    \frac{1}{2}\sum_n |w_{n,t}-w_{n,t-1}|,
+\end{equation}
+with names not present in one of the two months assigned zero weight. Active share is
+\begin{equation}
+    \mathrm{ActiveShare}_t
+    =
+    \frac{1}{2}\sum_n |w_{n,t}-b_{n,t}|.
+\end{equation}
+The alpha predictor is additionally evaluated through monthly Pearson and Spearman information coefficients between predicted alpha and realized standardized residual returns, and through the realized residual spread between the top and bottom predicted-alpha quintiles.
 
 %-------------------------------------------------------------------------------
 \section{Results}
