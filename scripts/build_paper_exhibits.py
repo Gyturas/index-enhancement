@@ -19,6 +19,7 @@ LAMBDA_HISTORY = ROOT / "factor_timing_out" / "factor_timing_longrun_lambda_hist
 REGIME_PROBS = ROOT / "regime_out" / "regime_probabilities.csv"
 PORT_SUMMARY = ALPHA_DIR / "exact_holdings_rr_alpha_summary.csv"
 PORT_MONTHLY = ALPHA_DIR / "exact_holdings_rr_alpha_monthly.csv"
+TC_ROBUSTNESS = ALPHA_DIR / "transaction_cost_robustness.csv"
 ALPHA_PRED = ALPHA_DIR / "pure_alpha_oos_predictions.csv"
 ALPHA_DIAG = ALPHA_DIR / "pure_alpha_oos_diagnostics.csv"
 PANEL_FILE = ROOT / "data_processed" / "sp500_panel_with_signals.csv"
@@ -74,6 +75,19 @@ def dec(x, digits=3):
     return f"{float(x):.{digits}f}"
 
 
+def sci(x, digits=2):
+    if pd.isna(x):
+        return ""
+    x = float(x)
+    if x == 0:
+        return "0"
+    if 0.01 <= abs(x) < 1000:
+        return f"{x:.{digits}f}"
+    exp = int(np.floor(np.log10(abs(x))))
+    coeff = x / (10 ** exp)
+    return rf"\({coeff:.{digits}f}\times 10^{{{exp}}}\)"
+
+
 def wealth_curve(ret):
     return (1.0 + pd.Series(ret).fillna(0.0)).cumprod()
 
@@ -111,6 +125,25 @@ def perf_summary(ret):
         "sharpe": np.sqrt(12.0) * ret.mean() / sd if sd > 0 else np.nan,
         "max_drawdown": dd.min(),
         "hit_rate": (ret > 0).mean(),
+    })
+
+
+def active_perf_summary(port_ret, bench_ret):
+    port_ret = pd.Series(port_ret, dtype=float).dropna()
+    bench_ret = pd.Series(bench_ret, dtype=float).reindex(port_ret.index).dropna()
+    port_ret = port_ret.reindex(bench_ret.index)
+    if port_ret.empty:
+        return pd.Series(dtype=float)
+    active = port_ret - bench_ret
+    wealth = wealth_curve(port_ret)
+    sd = port_ret.std(ddof=0)
+    active_sd = active.std(ddof=0)
+    return pd.Series({
+        "ann_return": wealth.iloc[-1] ** (12.0 / len(port_ret)) - 1.0,
+        "ann_vol": sd * np.sqrt(12.0),
+        "sharpe": np.sqrt(12.0) * port_ret.mean() / sd if sd > 0 else np.nan,
+        "tracking_error": active_sd * np.sqrt(12.0),
+        "information_ratio": np.sqrt(12.0) * active.mean() / active_sd if active_sd > 0 else np.nan,
     })
 
 
@@ -548,6 +581,107 @@ def make_incremental_stack_outputs(summary):
     return inc
 
 
+def make_transaction_cost_robustness(monthly, summary):
+    """Apply one-way proportional transaction costs to the full model."""
+    rows = []
+    cost_grid_bps = [0, 10, 25, 50]
+    for budget, g in monthly.groupby("budget", sort=True):
+        g = g.sort_values("realized_month").copy()
+        turnover = pd.to_numeric(g["turnover_ft_rr_alpha"], errors="coerce").fillna(0.0)
+        bench = pd.to_numeric(g["bench_ret"], errors="coerce")
+        gross = pd.to_numeric(g["port_ret_ft_rr_alpha"], errors="coerce")
+        avg_turnover = turnover.replace(0.0, np.nan).mean()
+        break_even_bps = (
+            (gross - bench).mean() / avg_turnover * 10000.0
+            if pd.notna(avg_turnover) and avg_turnover > 0
+            else np.nan
+        )
+
+        rec = {
+            "budget": float(budget),
+            "avg_turnover": avg_turnover,
+            "break_even_bps": break_even_bps,
+            "gross_active_mean": (gross - bench).mean(),
+        }
+        for c_bps in cost_grid_bps:
+            net_ret = gross - (c_bps / 10000.0) * turnover
+            stats = active_perf_summary(net_ret, bench)
+            rec[f"ann_return_{c_bps}bps"] = stats["ann_return"]
+            rec[f"sharpe_{c_bps}bps"] = stats["sharpe"]
+            rec[f"tracking_error_{c_bps}bps"] = stats["tracking_error"]
+            rec[f"information_ratio_{c_bps}bps"] = stats["information_ratio"]
+        rows.append(rec)
+
+    rob = pd.DataFrame(rows).sort_values("budget")
+    rob.to_csv(TC_ROBUSTNESS, index=False)
+
+    display = rob.copy()
+    gross_summary = summary[summary["strategy"].astype(str) == "FT + RR + Alpha"].copy()
+    gross_summary["budget_num"] = pd.to_numeric(gross_summary["budget"], errors="coerce")
+    gross_summary = gross_summary.dropna(subset=["budget_num"]).set_index("budget_num")
+    for idx, r in display.iterrows():
+        budget = float(r["budget"])
+        if budget not in gross_summary.index:
+            continue
+        s = gross_summary.loc[budget]
+        display.loc[idx, "avg_turnover"] = s["avg_turnover"]
+        display.loc[idx, "ann_return_0bps"] = s["ann_return"]
+        display.loc[idx, "sharpe_0bps"] = s["sharpe"]
+        display.loc[idx, "tracking_error_0bps"] = s["tracking_error"]
+        display.loc[idx, "information_ratio_0bps"] = s["information_ratio"]
+        if pd.notna(s["avg_turnover"]) and s["avg_turnover"] > 0:
+            display.loc[idx, "break_even_bps"] = r["gross_active_mean"] / s["avg_turnover"] * 10000.0
+
+    lines = [
+        r"\begin{tabular}{lrrrrrrrrrrr}",
+        r"\toprule",
+        r"Budget & Turnover & Break-even bps & Gross ret. & Gross Sharpe & Net ret. 10 bps & Net Sharpe 10 bps & Net ret. 25 bps & Net Sharpe 25 bps & Net ret. 50 bps & Net Sharpe 50 bps & Net IR 50 bps \\",
+        r"\midrule",
+    ]
+    for _, r in display.iterrows():
+        lines.append(
+            f"{dec(r['budget'], 2)} & {pct(r['avg_turnover'])} & {dec(r['break_even_bps'], 1)} & "
+            f"{pct(r['ann_return_0bps'])} & {dec(r['sharpe_0bps'])} & "
+            f"{pct(r['ann_return_10bps'])} & {dec(r['sharpe_10bps'])} & "
+            f"{pct(r['ann_return_25bps'])} & {dec(r['sharpe_25bps'])} & "
+            f"{pct(r['ann_return_50bps'])} & {dec(r['sharpe_50bps'])} & "
+            f"{dec(r['information_ratio_50bps'])} \\\\"
+        )
+    lines.extend([r"\bottomrule", r"\end{tabular}"])
+    (TAB_DIR / "transaction_cost_robustness.tex").write_text("\n".join(lines) + "\n")
+
+    lines = [
+        r"\begin{tabular}{lrrrrrr}",
+        r"\toprule",
+        r"Budget & Turnover & Break-even bps & Gross ret. & Net ret. 10 bps & Net ret. 25 bps & Net ret. 50 bps \\",
+        r"\midrule",
+    ]
+    for _, r in display.iterrows():
+        lines.append(
+            f"{dec(r['budget'], 2)} & {pct(r['avg_turnover'])} & {dec(r['break_even_bps'], 1)} & "
+            f"{pct(r['ann_return_0bps'])} & {pct(r['ann_return_10bps'])} & "
+            f"{pct(r['ann_return_25bps'])} & {pct(r['ann_return_50bps'])} \\\\"
+        )
+    lines.extend([r"\bottomrule", r"\end{tabular}"])
+    (TAB_DIR / "transaction_cost_returns.tex").write_text("\n".join(lines) + "\n")
+
+    lines = [
+        r"\begin{tabular}{lrrrrr}",
+        r"\toprule",
+        r"Budget & Gross Sharpe & Net Sharpe 10 bps & Net Sharpe 25 bps & Net Sharpe 50 bps & Net IR 50 bps \\",
+        r"\midrule",
+    ]
+    for _, r in display.iterrows():
+        lines.append(
+            f"{dec(r['budget'], 2)} & {dec(r['sharpe_0bps'])} & {dec(r['sharpe_10bps'])} & "
+            f"{dec(r['sharpe_25bps'])} & {dec(r['sharpe_50bps'])} & "
+            f"{dec(r['information_ratio_50bps'])} \\\\"
+        )
+    lines.extend([r"\bottomrule", r"\end{tabular}"])
+    (TAB_DIR / "transaction_cost_risk.tex").write_text("\n".join(lines) + "\n")
+    return rob
+
+
 def make_factor_timing_figures():
     oos = pd.read_csv(FACTOR_OOS, parse_dates=["realized_month"])
     lam = pd.read_csv(LAMBDA_HISTORY, parse_dates=["test_start"])
@@ -564,10 +698,31 @@ def make_factor_timing_figures():
     ax1.legend(ncol=4, frameon=False, loc="upper center")
     ax1.set_title("Dynamic factor-timing weights")
     ax2.plot(lam["test_start"], lam["best_lambda_long_lr"], color="black", lw=1.2)
-    ax2.set_yscale("symlog", linthresh=1e-4)
+    ax2.set_yscale("log")
+    ax2.set_ylim(1e-3, 1.2e5)
+    ax2.yaxis.set_major_locator(FixedLocator([1e-3, 1e-2, 1, 1e2, 1e4, 1e5]))
+    ax2.yaxis.set_major_formatter(FuncFormatter(lambda y, _: rf"$10^{{{int(np.log10(y))}}}$"))
+    ax2.yaxis.set_minor_formatter(NullFormatter())
     ax2.set_ylabel(r"$\lambda$")
     ax2.set_xlabel("Realized month")
     savefig(fig, "factor_timing_weights_lambda")
+
+    summary_rows = []
+    for f, label in FACTOR_LABELS.items():
+        vals = pd.to_numeric(oos[f"long_w_{f}"], errors="coerce").dropna()
+        summary_rows.append((f"{label} weight", pct(vals.mean()), pct(vals.std(ddof=1)), pct(vals.min()), pct(vals.max())))
+    vals = pd.to_numeric(lam["best_lambda_long_lr"], errors="coerce").dropna()
+    summary_rows.append((r"Selected \(\lambda_t\)", sci(vals.mean()), sci(vals.std(ddof=1)), sci(vals.min()), sci(vals.max())))
+    lines = [
+        r"\begin{tabular}{lrrrr}",
+        r"\toprule",
+        r"Object & Mean & Std. dev. & Min & Max \\",
+        r"\midrule",
+    ]
+    for row in summary_rows:
+        lines.append(f"{row[0]} & {row[1]} & {row[2]} & {row[3]} & {row[4]} \\\\")
+    lines.extend([r"\bottomrule", r"\end{tabular}"])
+    (TAB_DIR / "factor_timing_summary.tex").write_text("\n".join(lines) + "\n")
 
     fig, ax = plt.subplots(figsize=(7.1, 2.60))
     ax.plot(ic["realized_month"], ic["pearson_ic_longrun"].cumsum(), label="Long-run Pearson", lw=1.4)
@@ -626,6 +781,53 @@ def make_regime_outputs():
     ax.set_title("Out-of-sample regime probabilities")
     ax.legend(frameon=False, loc="upper left")
     savefig(fig, "regime_probability")
+
+    oos = pd.read_csv(FACTOR_OOS, parse_dates=["realized_month"])
+    oos["realized_month"] = month_endize(oos["realized_month"])
+    wdf = oos[[
+        "realized_month",
+        "long_w_earnings_yield",
+        "long_w_gross_profitability",
+        "long_w_investment",
+        "long_w_momentum",
+    ]].merge(reg[["realized_month", "p_bear_logit"]], on="realized_month", how="inner")
+    rr_direction = np.array([-1.0, 1.0, 1.0, -1.0], dtype=float)
+    rr_rows = []
+    for _, r in wdf.iterrows():
+        tm = normalize_long_only_factor_weights([
+            r["long_w_earnings_yield"],
+            r["long_w_gross_profitability"],
+            r["long_w_investment"],
+            r["long_w_momentum"],
+        ])
+        z_reg = regime_shift_scalar(r["p_bear_logit"], band=0.10)
+        rr = normalize_long_only_factor_weights(tm * np.exp(0.25 * z_reg * rr_direction))
+        rr_rows.append(rr)
+    rr_arr = np.vstack(rr_rows)
+    wdf["value"] = rr_arr[:, 0]
+    wdf["profitability"] = rr_arr[:, 1]
+    wdf["investment"] = rr_arr[:, 2]
+    wdf["momentum"] = rr_arr[:, 3]
+    wdf["bucket"] = pd.cut(
+        wdf["p_bear_logit"],
+        [-np.inf, 0.40, 0.60, np.inf],
+        labels=[r"Low \(p_t<0.40\)", r"Neutral \(0.40\le p_t\le0.60\)", r"High \(p_t>0.60\)"],
+    )
+    state = wdf.groupby("bucket", observed=False)[["value", "profitability", "investment", "momentum"]].mean()
+    counts = wdf.groupby("bucket", observed=False).size()
+    lines = [
+        r"\begin{tabular}{lrrrrr}",
+        r"\toprule",
+        r"Bear-probability state & Months & Value & Profitability & Investment & Momentum \\",
+        r"\midrule",
+    ]
+    for bucket, row in state.iterrows():
+        lines.append(
+            f"{bucket} & {int(counts.loc[bucket])} & {pct(row['value'])} & {pct(row['profitability'])} & "
+            f"{pct(row['investment'])} & {pct(row['momentum'])} \\\\"
+        )
+    lines.extend([r"\bottomrule", r"\end{tabular}"])
+    (TAB_DIR / "regime_conditional_weights.tex").write_text("\n".join(lines) + "\n")
     return reg, {"accuracy": accuracy, "precision": precision, "recall": recall, "specificity": specificity, "auc": auc}
 
 
@@ -728,6 +930,7 @@ def load_alpha_diagnostics():
 def make_alpha_outputs():
     diag = load_alpha_diagnostics()
     ic_rows = []
+    quintile_rows = []
     for dt, g in diag.groupby("realized_month", sort=True):
         g = g.dropna(subset=["pred_alpha", "resid_next_raw", "resid_next_z"]).copy()
         if len(g) < 50:
@@ -742,6 +945,16 @@ def make_alpha_outputs():
             "spearman_ic": g["pred_alpha"].corr(g["resid_next_z"], method="spearman"),
             "top_bottom_resid_spread": spread,
         })
+        try:
+            q = pd.qcut(g["pred_alpha"].rank(method="first"), 5, labels=["Q1", "Q2", "Q3", "Q4", "Q5"])
+        except ValueError:
+            continue
+        means = g.groupby(q, observed=False)["resid_next_z"].mean()
+        rec = {"realized_month": dt}
+        for label in ["Q1", "Q2", "Q3", "Q4", "Q5"]:
+            rec[label] = means.get(label, np.nan)
+        rec["Q5-Q1"] = rec["Q5"] - rec["Q1"]
+        quintile_rows.append(rec)
     ic = pd.DataFrame(ic_rows).sort_values("realized_month")
     ic.to_csv(ALPHA_DIR / "pure_alpha_ic_diagnostics.csv", index=False)
 
@@ -777,6 +990,24 @@ def make_alpha_outputs():
         lines.append(f"{r['metric']} & {mean_txt} & {sd_txt} & {dec(r['annualized_ratio'])} & {pct(r['positive_rate'])} \\\\")
     lines.extend([r"\bottomrule", r"\end{tabular}"])
     (TAB_DIR / "alpha_ic.tex").write_text("\n".join(lines) + "\n")
+
+    quint = pd.DataFrame(quintile_rows).sort_values("realized_month")
+    qmean = quint[["Q1", "Q2", "Q3", "Q4", "Q5", "Q5-Q1"]].mean()
+    lines = [
+        r"\begin{tabular}{lr}",
+        r"\toprule",
+        r"Predicted-alpha portfolio & Mean realized standardized residual return \\",
+        r"\midrule",
+    ]
+    for label in ["Q1", "Q2", "Q3", "Q4", "Q5"]:
+        lines.append(f"{label} & {dec(qmean[label], 3)} \\\\")
+    lines.extend([
+        r"\midrule",
+        f"Q5--Q1 & {dec(qmean['Q5-Q1'], 3)} \\\\",
+        r"\bottomrule",
+        r"\end{tabular}",
+    ])
+    (TAB_DIR / "alpha_quintile_monotonicity.tex").write_text("\n".join(lines) + "\n")
 
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(7.1, 4.15), sharex=True)
     ax1.plot(ic["realized_month"], ic["pearson_ic"].cumsum(), label="Pearson IC", lw=1.4)
@@ -853,15 +1084,127 @@ def make_portfolio_figures(monthly, summary):
     savefig(fig, "budget_tradeoff")
 
 
+def newey_west_tstat(x, lag=3):
+    x = pd.Series(x, dtype=float).dropna()
+    if len(x) <= lag + 1:
+        return np.nan
+    e = x - x.mean()
+    t = len(e)
+    lrv = float(np.dot(e, e) / t)
+    for ell in range(1, lag + 1):
+        gamma = float(np.dot(e.iloc[ell:], e.iloc[:-ell]) / t)
+        lrv += 2.0 * (1.0 - ell / (lag + 1.0)) * gamma
+    if lrv <= 0:
+        return np.nan
+    se_mean = np.sqrt(lrv / t)
+    return float(x.mean() / se_mean) if se_mean > 0 else np.nan
+
+
+def make_active_return_inference_table(monthly, lag=3):
+    """Newey-West inference for realized monthly active-return increments."""
+    sub = monthly[monthly["budget"].round(2) == 1.00].sort_values("realized_month").copy()
+    tests = [
+        ("LT minus benchmark", sub["active_ret_lt"]),
+        ("FT minus LT", sub["port_ret_ft"] - sub["port_ret_lt"]),
+        ("RR minus FT", sub["port_ret_ft_rr"] - sub["port_ret_ft"]),
+        ("Full minus RR", sub["port_ret_ft_rr_alpha"] - sub["port_ret_ft_rr"]),
+        ("Full minus benchmark", sub["active_ret_ft_rr_alpha"]),
+    ]
+    lines = [
+        r"\begin{tabular}{lrrrr}",
+        r"\toprule",
+        r"Return spread & Mean monthly (\%) & Annualized mean (\%) & NW \(t\)-stat. & Positive months (\%) \\",
+        r"\midrule",
+    ]
+    for label, series in tests:
+        x = pd.Series(series, dtype=float).dropna()
+        lines.append(
+            f"{label} & {pct(x.mean())} & {pct(12.0 * x.mean())} & "
+            f"{dec(newey_west_tstat(x, lag=lag))} & {pct((x > 0).mean())} \\\\"
+        )
+    lines.extend([r"\bottomrule", r"\end{tabular}"])
+    (TAB_DIR / "active_return_inference.tex").write_text("\n".join(lines) + "\n")
+
+
+def make_crisis_period_table(monthly):
+    """Summarize pre-specified stress windows using existing monthly outputs."""
+    sub = monthly[monthly["budget"].round(2) == 1.00].sort_values("realized_month").copy()
+    reg = pd.read_csv(REGIME_PROBS, parse_dates=["realized_month"])
+    reg["realized_month"] = month_endize(reg["realized_month"])
+    oos = pd.read_csv(FACTOR_OOS, parse_dates=["realized_month"])
+    oos["realized_month"] = month_endize(oos["realized_month"])
+    wdf = oos[[
+        "realized_month",
+        "long_w_earnings_yield",
+        "long_w_gross_profitability",
+        "long_w_investment",
+        "long_w_momentum",
+    ]].merge(reg[["realized_month", "p_bear_logit"]], on="realized_month", how="left")
+
+    rr_direction = np.array([-1.0, 1.0, 1.0, -1.0], dtype=float)
+    rr_rows = []
+    for _, r in wdf.iterrows():
+        tm = normalize_long_only_factor_weights([
+            r["long_w_earnings_yield"],
+            r["long_w_gross_profitability"],
+            r["long_w_investment"],
+            r["long_w_momentum"],
+        ])
+        z_reg = regime_shift_scalar(r["p_bear_logit"], band=0.10)
+        rr_rows.append(normalize_long_only_factor_weights(tm * np.exp(0.25 * z_reg * rr_direction)))
+    rr = np.vstack(rr_rows)
+    wdf["rr_value"] = rr[:, 0]
+    wdf["rr_profitability"] = rr[:, 1]
+    wdf["rr_investment"] = rr[:, 2]
+    wdf["rr_momentum"] = rr[:, 3]
+
+    data = sub.merge(
+        wdf[["realized_month", "p_bear_logit", "rr_value", "rr_profitability", "rr_investment", "rr_momentum"]],
+        on="realized_month",
+        how="left",
+    )
+    episodes = [
+        ("Dot-com / early 2000s", "2000-04-30", "2002-09-30"),
+        ("Global financial crisis", "2007-11-30", "2009-02-28"),
+        ("Covid crash", "2020-02-29", "2020-03-31"),
+        ("2022 tightening", "2022-01-31", "2022-10-31"),
+    ]
+    lines = [
+        r"\begin{tabular}{lrrrrrrrrrrr}",
+        r"\toprule",
+        r"Episode & Months & Bench ret. & Full ret. & Active ret. & Avg. \(p_t\) & Value & Prof. & Inv. & Mom. & Bench DD & Full DD \\",
+        r"\midrule",
+    ]
+    for label, start, end in episodes:
+        g = data[(data["realized_month"] >= pd.Timestamp(start)) & (data["realized_month"] <= pd.Timestamp(end))].copy()
+        if g.empty:
+            continue
+        bench_ret = wealth_curve(g["bench_ret"]).iloc[-1] - 1.0
+        full_ret = wealth_curve(g["port_ret_ft_rr_alpha"]).iloc[-1] - 1.0
+        bench_dd = drawdown(g["bench_ret"]).min()
+        full_dd = drawdown(g["port_ret_ft_rr_alpha"]).min()
+        lines.append(
+            f"{label} & {len(g)} & {pct(bench_ret)} & {pct(full_ret)} & {pct(full_ret - bench_ret)} & "
+            f"{pct(g['p_bear_logit'].mean())} & {pct(g['rr_value'].mean())} & "
+            f"{pct(g['rr_profitability'].mean())} & {pct(g['rr_investment'].mean())} & "
+            f"{pct(g['rr_momentum'].mean())} & {pct(bench_dd)} & {pct(full_dd)} \\\\"
+        )
+    lines.extend([r"\bottomrule", r"\end{tabular}"])
+    (TAB_DIR / "crisis_period_performance.tex").write_text("\n".join(lines) + "\n")
+
+
 def main():
     summary = clean_summary()
     monthly = load_monthly_portfolios()
     make_portfolio_tables(summary)
     make_incremental_stack_outputs(summary)
+    make_transaction_cost_robustness(monthly, summary)
     make_factor_timing_figures()
     make_regime_outputs()
     make_alpha_outputs()
     make_portfolio_figures(monthly, summary)
+    make_active_return_inference_table(monthly)
+    make_crisis_period_table(monthly)
     print("Saved paper exhibits to:")
     print(f" - {FIG_DIR.relative_to(ROOT)}")
     print(f" - {TAB_DIR.relative_to(ROOT)}")
