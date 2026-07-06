@@ -1,0 +1,501 @@
+%-------------------------------------------------------------------------------
+\section{Methodology}
+\label{sec:model-methodology}
+\label{sec:methodology}
+
+This section gives the main empirical design. To keep the main text readable, detailed implementation choices are reported in Appendix~\ref{app:replication-details}. Each subsection states the object constructed in the main text and points to the corresponding appendix subsection for replication details. Appendix~\ref{app:replication-details} reports the timing convention, data alignment, variable construction, model windows, tuning rules, portfolio implementation, and evaluation formulas.
+
+The overall structure can be read through the following multifactor decomposition. This is an organizing device for the empirical design, not a new asset-pricing model:
+\begin{equation}
+    \begin{aligned}
+    r_{n,t+1}
+    &=
+    \underbrace{
+    \widehat{\beta}_{n,M,t}R_{b,t+1}
+    +
+    \sum_{k\in\mathcal K}
+    \widehat{\beta}_{n,k,t}f^k_{t+1}
+    }_{\substack{
+    \text{factor component}\\
+    \text{factor portfolios (Sec.~\ref{sec:method-factor})}\\
+    \text{dynamic factor allocation (Sec.~\ref{sec:method-timing})}\\
+    \text{bear-market probability +}\\
+    \text{regime-adjusted factor weights (Sec.~\ref{sec:method-regime})}}}\\
+    &\quad+
+    \underbrace{
+    \widehat{\epsilon}_{n,t+1}
+    }_{\substack{
+    \text{residual-return prediction}\\
+    \text{and stock-level adjustment (Sec.~\ref{sec:method-residual})}}}.
+    \end{aligned}
+    \label{eq:method-roadmap-decomposition}
+\end{equation}
+Sections~\ref{sec:method-factor}--\ref{sec:method-regime} construct and allocate the factor component, Section~\ref{sec:method-residual} predicts the residual component, and Section~\ref{sec:method-portfolio} maps both pieces into long-only benchmark-relative portfolios.
+
+\subsection{Data, Benchmark, and Evaluation Sample}
+\label{sec:method-data}
+
+The purpose of this subsection is to define the monthly benchmark-relative universe and the realized-return sample used to evaluate portfolios. The benchmark-relative evaluation follows the active-management literature's focus on returns relative to a stated benchmark \citep{treynor1973, grinold1989, roll1992, jorion2003}, adapted here to a reconstructed monthly S\&P 500 panel.
+
+At each formation month \(t\), \(\mathcal U_t\) denotes the reconstructed S\&P 500 universe observed at the portfolio-formation date. Signal values, predictor histories, and model estimates use information available at the end of month \(t\). For historical evaluation, the backtest then aligns benchmark and strategy calculations to the common realized-return support \(\mathcal E_t\subseteq\mathcal U_t\), defined as the subset of names with valid returns from \(t\) to \(t+1\). Benchmark weights, characteristic ranks, target weights, realized returns, active share, and turnover are computed on this common support. This convention avoids comparing strategies on different return supports, but it is an evaluation convention rather than a real-time return-availability assumption and may not fully capture delisting-return economics. Benchmark weights are therefore computed as
+\begin{equation}
+    b_{n,t}
+    =
+    \frac{\mathrm{ME}_{n,t}}
+    {\sum_{i\in\mathcal{E}_t}\mathrm{ME}_{i,t}},
+    \qquad n\in\mathcal{E}_t .
+    \label{eq:evaluation-benchmark-weight}
+\end{equation}
+The output of this step is the aligned benchmark-weight vector \(\mathbf b_t\), the realized return vector \(\mathbf r_{t+1}\), and a common monthly support for all strategies. Appendix~\ref{app:info-set} gives the full timing convention, support alignment rule, and treatment of missing next-month returns.
+
+\subsection{Characteristic-Sorted Benchmark-Relative Factor Portfolios}
+\label{sec:method-factor}
+
+The purpose of this subsection is to turn established stock characteristics into benchmark-relative active factor portfolios. The characteristics are taken from the factor literature: earnings yield for value, gross profitability, conservative investment, and momentum \citep{basu1977, rosenberg1985, fama1992crosssection, fama1993common, jegadeesh1993returns, carhart1997persistence, novymarx2013, hou2015digesting}. Denote the fixed characteristic set by
+\par
+\noindent\hfill\(\mathcal K=\{\EY,\GP,\INV,\MOM\}\).\hfill\null
+\par
+The ordering is earnings yield, gross profitability, conservative investment, and momentum. The adaptation in this thesis is to implement characteristic-sort logic inside the S\&P 500 and around market-capitalization benchmark weights rather than as standalone unconstrained factor portfolios.
+
+For each characteristic \(k\in\mathcal K\), stocks with valid signals are ranked within the realized-return support. The fixed implementation choice is to use the top and bottom 30\% of valid-signal stocks by count, with each leg value-weighted by benchmark market equity. The benchmark-relative factor portfolio is
+\begin{equation}
+    q_{n,t}^{k}
+    =
+    \frac{\mathrm{ME}_{n,t}\mathbf 1\{n\in H_t^k\}}
+    {\sum_{i\in H_t^k}\mathrm{ME}_{i,t}}
+    -
+    \frac{\mathrm{ME}_{n,t}\mathbf 1\{n\in L_t^k\}}
+    {\sum_{i\in L_t^k}\mathrm{ME}_{i,t}},
+    \qquad n\in\mathcal{E}_t,
+    \label{eq:factor-active-vector}
+\end{equation}
+where \(H_t^k\) and \(L_t^k\) are the high- and low-characteristic groups. The vector \(\mathbf q_t^k\) is zero-investment before long-only implementation because \(\sum_n q_{n,t}^{k}=0\). Its realized payoff is
+\begin{equation}
+    f_{t+1}^{k}
+    =
+    (\mathbf q_t^{k})'\mathbf r_{t+1}.
+    \label{eq:factor-return-vector}
+\end{equation}
+The output is a monthly panel of stock-level active vectors and realized factor payoffs. The final strategy does not hold unconstrained long-short factor portfolios; these vectors are stock-level active-weight vectors around the benchmark. These factor portfolios are not final portfolio holdings. They are stock-level benchmark-relative active-weight vectors that are later combined using static, dynamic, or regime-adjusted factor weights in Section~\ref{sec:method-portfolio}. Appendix~\ref{app:factor-construction} reports the exact characteristic definitions, lagging rules, validity filters, and sorting algorithm.
+
+\subsection{Dynamic Factor Allocation with Shrinkage}
+\label{sec:method-timing}
+
+The purpose of this subsection is to estimate static and dynamic weights across the four benchmark-relative factor portfolios. Static factor allocation is the baseline, while dynamic allocation is evaluated relative to that baseline. The dynamic step is motivated by return-predictability and factor-timing evidence, but shrinkage is used because out-of-sample prediction is unstable and optimized portfolios are sensitive to estimation error \citep{goyalwelch2008, campbell2008predicting, demiguel2009optimal, moreira2017volatilitymanaged, haddad2020factor, lehnherr2025optimal}.
+
+There are four factor portfolios, one for each \(k\in\mathcal K\). The factor payoff vector stacks the payoffs in the fixed order:
+\[
+    \mathbf f_{t+1}
+    =
+    \bigl(
+    f^{\EY}_{t+1},
+    f^{\GP}_{t+1},
+    f^{\INV}_{t+1},
+    f^{\MOM}_{t+1}
+    \bigr)'
+    \in\mathbb R^4.
+\]
+The expanding-window mean and covariance estimates are
+\begin{equation}
+    \widehat{\boldsymbol\mu}_{f,t}
+    :=
+    \widehat{\mathbb{E}}_t[\mathbf f_{t+1}]
+    \in\mathbb R^4,
+    \qquad
+    \widehat{\boldsymbol\Sigma}_{f,t}
+    :=
+    \widehat{\operatorname{Cov}}_t(\mathbf f_{t+1})
+    \in\mathbb R^{4\times4}.
+    \label{eq:factor-payoff-moments}
+\end{equation}
+The static allocation is based on regularized mean-variance scores,
+\begin{equation}
+    \widetilde{\boldsymbol\omega}^{\mathrm{static}}_t
+    =
+    \left(\widehat{\boldsymbol\Sigma}_{f,t}+\eta I\right)^{-1}
+    \widehat{\boldsymbol\mu}_{f,t},
+    \qquad
+    \widetilde{\boldsymbol\omega}^{\mathrm{static}}_t\in\mathbb R^4,
+    \qquad
+    \eta=10^{-4},
+    \label{eq:static-factor-score}
+\end{equation}
+Define the common long-only normalization map
+\begin{equation}
+    \mathcal P:\mathbb R^4\rightarrow\{\boldsymbol\omega\in\mathbb R^4_+:\sum_{k\in\mathcal K}\omega_k=1\},
+    \qquad
+    [\mathcal P(\mathbf v)]_k
+    =
+    \begin{cases}
+    \frac{\max\{v_k,0\}}
+    {\sum_{u\in\mathcal K} \max\{v_u,0\}},
+    & \sum_{u\in\mathcal K} \max\{v_u,0\}>0,\\
+    \frac14,
+    & \sum_{u\in\mathcal K} \max\{v_u,0\}=0.
+    \end{cases}
+    \label{eq:timing-weight-normalization}
+\end{equation}
+Applying this map to the static score vector gives the static factor weights used below,
+\[
+    \boldsymbol\omega^{\mathrm{static}}_t
+    =
+    \mathcal P(\widetilde{\boldsymbol\omega}^{\mathrm{static}}_t),
+    \qquad
+    \boldsymbol\omega^{\mathrm{static}}_t
+    \in\{\boldsymbol\omega\in\mathbb R^4_+:\sum_{k\in\mathcal K}\omega_k=1\}.
+\]
+Written component by component,
+\[
+    \boldsymbol\omega^{\mathrm{static}}_t
+    =
+    \bigl(
+    \omega^{\mathrm{static}}_{\EY,t},
+    \omega^{\mathrm{static}}_{\GP,t},
+    \omega^{\mathrm{static}}_{\INV,t},
+    \omega^{\mathrm{static}}_{\MOM,t}
+    \bigr)'.
+\]
+The timing model uses \(p\) predictors per factor. To make the shrinkage target conformable with the timing coefficients, the static allocation is embedded into the augmented coefficient space by setting all predictor slopes to zero:
+\begin{equation}
+    \begin{aligned}
+    \boldsymbol\theta^{\mathrm{static}}_t
+    =
+    \bigl(
+    &\underbrace{\omega^{\mathrm{static}}_{\EY,t},\mathbf 0_p'}_{1+p},
+    \underbrace{\omega^{\mathrm{static}}_{\GP,t},\mathbf 0_p'}_{1+p},\\
+    &\underbrace{\omega^{\mathrm{static}}_{\INV,t},\mathbf 0_p'}_{1+p},
+    \underbrace{\omega^{\mathrm{static}}_{\MOM,t},\mathbf 0_p'}_{1+p}
+    \bigr)'
+    \in\mathbb R^{4(1+p)}.
+    \end{aligned}
+    \label{eq:timing-static-target}
+\end{equation}
+Dynamic allocation allows factor weights to depend on lagged factor and macro-financial predictors, but the final object must still be a four-element factor-weight vector. For factor \(k\in\mathcal K\), let \(x^F_{k,t}\in\mathbb R^p\) collect its lagged timing predictors and define the augmented interaction-return block
+\begin{equation}
+    \mathbf g^k_{t+1}
+    =
+    f^k_{t+1}
+    \begin{pmatrix}
+    1\\
+    x^F_{k,t}
+    \end{pmatrix}
+    \in\mathbb R^{1+p}.
+    \label{eq:timing-augmented-block}
+\end{equation}
+Stacking the four factor-specific blocks in the same order as \(\mathbf f_{t+1}\) gives
+\begin{equation}
+    \begin{aligned}
+    \mathbf g_{t+1}
+    &=
+    \bigl(
+    (\mathbf g^{\EY}_{t+1})',
+    (\mathbf g^{\GP}_{t+1})',
+    (\mathbf g^{\INV}_{t+1})',
+    (\mathbf g^{\MOM}_{t+1})'
+    \bigr)'\\
+    &\in\mathbb R^{4(1+p)}.
+    \end{aligned}
+    \label{eq:timing-augmented-vector}
+\end{equation}
+
+The corresponding expanding-window mean and covariance estimates are
+\begin{equation}
+    \begin{aligned}
+    \widehat{\boldsymbol\mu}_{g,t}
+    &:=
+    \widehat{\mathbb{E}}_t[\mathbf g_{t+1}]
+    \in\mathbb R^{4(1+p)},\\
+    \widehat{\boldsymbol\Sigma}_{g,t}
+    &:=
+    \widehat{\operatorname{Cov}}_t(\mathbf g_{t+1})
+    \in\mathbb R^{4(1+p)\times4(1+p)}.
+    \end{aligned}
+    \label{eq:timing-interaction-moments}
+\end{equation}
+Let \(M=4(1+p)\) denote the number of timing coefficients. The timing coefficient vectors are in the same augmented space, \(\mathbb R^{M}\). For a shrinkage value \(\lambda\), the estimator solves
+\begin{equation}
+    \begin{aligned}
+    \widehat{\boldsymbol\theta}_t(\lambda)
+    &\in\mathbb R^{4(1+p)},\\
+    \widehat{\boldsymbol\theta}_t(\lambda)
+    &=
+    \arg\max_{\boldsymbol\theta\in\mathbb R^{4(1+p)}}
+    \left[
+    \boldsymbol\theta'\widehat{\boldsymbol\mu}_{g,t}
+    -
+    \frac{1}{2}\boldsymbol\theta'\widehat{\boldsymbol\Sigma}_{g,t}\boldsymbol\theta
+    -
+    \frac{\lambda}{2}\|\boldsymbol\theta-\boldsymbol\theta^{\mathrm{static}}_t\|_2^2
+    \right].
+    \end{aligned}
+    \label{eq:timing-objective}
+\end{equation}
+Because the criterion is quadratic, the estimator has a closed-form solution. The implementation computes
+\begin{equation}
+    \widehat{\boldsymbol\theta}_t(\lambda)
+    =
+    \left(
+    \widehat{\boldsymbol\Sigma}_{g,t}
+    +\lambda I_M
+    +10^{-8}I_M
+    \right)^{-1}
+    \left(
+    \widehat{\boldsymbol\mu}_{g,t}
+    +\lambda\boldsymbol\theta^{\mathrm{static}}_t
+    \right),
+    \label{eq:timing-closed-form}
+\end{equation}
+where \(10^{-8}I_M\) is a numerical ridge for matrix inversion; Appendix~\ref{app:factor-timing} gives the corresponding first-order condition. As \(\lambda\) increases, the solution moves closer to the static allocation prior \(\boldsymbol\theta^{\mathrm{static}}_t\); as \(\lambda\) decreases, the estimator puts more weight on the conditional timing moments. The fitted coefficient vector is not used directly as a portfolio. Write it as four consecutive factor blocks,
+\begin{equation}
+    \widehat{\boldsymbol\theta}_t(\lambda)
+    =
+    \left(
+    \widehat{\boldsymbol\theta}_{\EY,t}(\lambda)',
+    \widehat{\boldsymbol\theta}_{\GP,t}(\lambda)',
+    \widehat{\boldsymbol\theta}_{\INV,t}(\lambda)',
+    \widehat{\boldsymbol\theta}_{\MOM,t}(\lambda)'
+    \right)',
+    \qquad
+    \widehat{\boldsymbol\theta}_{k,t}(\lambda)\in\mathbb R^{1+p}.
+    \label{eq:timing-theta-blocks}
+\end{equation}
+The compression map evaluates the four coefficient blocks at the current factor-specific predictors:
+\begin{equation}
+    \mathcal C_t:\mathbb R^{4(1+p)}\rightarrow\mathbb R^4,
+    \qquad
+    \mathcal C_t(\widehat{\boldsymbol\theta}_t(\lambda))
+    =
+    \begin{pmatrix}
+    (1,(x^F_{\EY,t})')\widehat{\boldsymbol\theta}_{\EY,t}(\lambda)\\
+    (1,(x^F_{\GP,t})')\widehat{\boldsymbol\theta}_{\GP,t}(\lambda)\\
+    (1,(x^F_{\INV,t})')\widehat{\boldsymbol\theta}_{\INV,t}(\lambda)\\
+    (1,(x^F_{\MOM,t})')\widehat{\boldsymbol\theta}_{\MOM,t}(\lambda)
+    \end{pmatrix}.
+    \label{eq:timing-score-compression}
+\end{equation}
+Thus \(\mathcal C_t\) converts the fitted augmented coefficient vector into four raw factor scores. The shrinkage value \(\lambda_t^*\) is selected by the rolling validation procedure before the one-month test portfolio is formed. The dynamic factor weights are therefore
+\[
+    \boldsymbol\omega^{\mathrm{dyn}}_t
+    =
+    \mathcal P\!\left(
+    \mathcal C_t(\widehat{\boldsymbol\theta}_t(\lambda_t^*))
+    \right),
+    \qquad
+    \boldsymbol\omega^{\mathrm{dyn}}_t
+    \in\{\boldsymbol\omega\in\mathbb R^4_+:\sum_{k\in\mathcal K}\omega_k=1\}.
+\]
+These two allocations determine how the factor portfolios from Section~\ref{sec:method-factor} are combined in the static and dynamic strategy variants. Appendix~\ref{app:factor-timing} gives the exact predictor expansion, compression rule, training and validation windows, standardization rules, \(\lambda\)-grid, fallback rules, and timing algorithm.
+
+\subsection{Bear-Market Probability and Regime-Adjusted Factor Weights}
+\label{sec:method-regime}
+
+The purpose of this subsection is to estimate bear-market probability and use it to adjust weights across factor portfolios. The component is motivated by regime-dependent allocation and bull-bear classification literature \citep{hamilton1989new, pagan2003bullbear, ang2002international, guidolin2007asset}, while the elastic-net classifier follows regularized regression methods \citep{zou2005elasticnet, friedman2010regularization}. This thesis does not estimate a full latent-state asset-pricing model; it estimates a supervised bear probability used only for reallocation across factor portfolios.
+
+The regime procedure has four steps: construct candidate state variables, select the explanatory variables used by the classifier, estimate the bear probability, and map that probability into factor weights. Let \(s_t\in\{\mathrm{bear},\mathrm{nonbear}\}\) denote the price-based market-state label. The supervised classification target is the next-month bear label,
+\begin{equation}
+    y_{t+1}=\mathbf 1\{s_{t+1}=\mathrm{bear}\}.
+    \label{eq:regime-target}
+\end{equation}
+The explanatory variables are lagged state variables observed by the portfolio formation date \(t\), including market returns, realized volatility, downside risk, drawdown, VIX, credit spreads, and interest-rate variables. These variables are not all entered mechanically. At each expanding-window step, the implementation keeps variables with sufficient training-window coverage, screens candidate variables within economic blocks, fills missing values using training-window medians, and standardizes predictors using training-window moments; Appendix~\ref{app:regime} gives the exact coverage threshold, block-screening rule, imputation rule, and standardization convention. This produces the selected explanatory vector \(\boldsymbol z_t\). Because bear months are relatively rare and some constructed labels are less reliable than others, the classifier is estimated with observation weights in the penalized likelihood; Appendix~\ref{app:regime}, Equations~\eqref{eq:regime-observation-weights}--\eqref{eq:regime-weighted-likelihood}, gives the weighting rule. The fitted elastic-net logistic regression maps \(\boldsymbol z_t\) into an out-of-sample bear probability,
+\begin{equation}
+    p_t
+    =
+    \Lambda
+    \left(
+    \widehat{\gamma}_{0,t}
+    +
+    \widehat{\boldsymbol\gamma}_{t}'\boldsymbol z_t
+    \right),
+    \qquad
+    \Lambda(x)=\frac{1}{1+\exp(-x)}.
+    \label{eq:regime-probability}
+\end{equation}
+The probability does not move the portfolio to cash. Instead, a neutral band converts \(p_t\) into a signed regime intensity,
+\begin{equation}
+    h_t
+    =
+    \begin{cases}
+    0, & |p_t-0.5|\le0.10,\\
+    \operatorname{sign}(p_t-0.5)(|p_t-0.5|-0.10)/0.40,
+    & |p_t-0.5|>0.10.
+    \end{cases}
+    \label{eq:regime-h}
+\end{equation}
+The mapping from \(h_t\) to factor weights imposes a simple economic prior rather than estimating a separate factor model by regime. There are three cases. If \(p_t>0.60\), then \(h_t>0\), and the strategy treats the signal as a bear-market warning. It shifts the factor mix toward gross profitability and conservative investment because these characteristics represent operating profitability and capital discipline, which are more defensive tilts in stressed markets. It simultaneously reduces earnings-yield and momentum exposure, limiting reliance on valuation re-rating and trend continuation when market stress is high. If \(0.40\le p_t\le0.60\), then \(h_t=0\), and the regime model leaves the dynamic factor allocation unchanged. If \(p_t<0.40\), then \(h_t<0\), and the adjustment moves in the opposite direction, allowing relatively more earnings-yield and momentum exposure when the model does not identify a bear state.
+
+Regime-adjusted factor weights implement this rule by multiplying earnings yield and momentum by \(\exp(-0.25h_t)\), multiplying gross profitability and conservative investment by \(\exp(0.25h_t)\), and then applying the same normalization map \(\mathcal P\):
+\begin{equation}
+    \begin{aligned}
+    \boldsymbol\omega^{\mathrm{reg}}_t
+    &=
+    \mathcal P\!\left(
+    \begin{pmatrix}
+    \omega^{\mathrm{dyn}}_{\EY,t}\exp(-0.25h_t)\\
+    \omega^{\mathrm{dyn}}_{\GP,t}\exp(0.25h_t)\\
+    \omega^{\mathrm{dyn}}_{\INV,t}\exp(0.25h_t)\\
+    \omega^{\mathrm{dyn}}_{\MOM,t}\exp(-0.25h_t)
+    \end{pmatrix}
+    \right),\\
+    \boldsymbol\omega^{\mathrm{reg}}_t
+    &\in\{\boldsymbol\omega\in\mathbb R^4_+:\sum_{k\in\mathcal K}\omega_k=1\}.
+    \end{aligned}
+    \label{eq:regime-adjusted-weights}
+\end{equation}
+The result is \(\boldsymbol\omega^{\mathrm{reg}}_t\), a regime-adjusted allocation across the same four factor portfolios. Since the four inputs to \(\mathcal P\) are nonnegative, this step only renormalizes them to sum to one; it does not introduce a cash position or change total equity exposure. Appendix~\ref{app:regime} reports the bear-label construction, regime feature set, feature screening, elastic-net tuning, neutral band, and factor-weight adjustment algorithm.
+
+\subsection{Residual-Return Prediction and Stock-Level Portfolio Adjustment}
+\label{sec:method-residual}
+
+The purpose of this subsection is to define, predict, and use stock-level residual returns after benchmark and factor payoffs have been accounted for. The machine-learning step is motivated by empirical asset-pricing evidence on nonlinear prediction and by XGBoost as a tree-based prediction method \citep{gu2020empirical, chen2016xgboost}. The residual target adapts this prediction approach to a benchmark-relative factor portfolio by reducing duplication of benchmark and factor exposure \citep{danieltitman1997, brennan1998alternative, blitz2011residual, womack1996recommendations, jegadeesh2004analysts}.
+
+For each stock, betas are estimated over a 60-month rolling window with at least 36 observations:
+\begin{equation}
+    \widehat{\boldsymbol\beta}_{n,t}
+    =
+    \arg\min_{\boldsymbol\beta}
+    \sum_{\tau\in\mathcal W_{n,t}}
+    \left(
+    r_{n,\tau}
+    -
+    \beta_M R_{b,\tau}
+    -
+    \sum_{k\in\mathcal K}\beta_k f^k_{\tau}
+    \right)^2.
+    \label{eq:alpha-beta-regression}
+\end{equation}
+The same betas, estimated using information through month \(t\), define the realized next-month residual target,
+\begin{equation}
+    \widehat{\epsilon}_{n,t+1}
+    =
+    r_{n,t+1}
+    -
+    \widehat{\beta}_{n,M,t}R_{b,t+1}
+    -
+    \sum_{k\in\mathcal K}\widehat{\beta}_{n,k,t}f^k_{t+1}.
+    \label{eq:alpha-residual-target}
+\end{equation}
+The realized factor returns \(f^k_{t+1}\) are used only to define realized residual targets in training and evaluation, not as information available at prediction time. The implementation then converts these residuals into the target actually predicted by XGBoost. Within each realized month \(t+1\), \(\widehat{\epsilon}_{n,t+1}\) is winsorized at the 1st and 99th cross-sectional percentiles to obtain \(\widetilde{\epsilon}_{n,t+1}\), and the prediction target is
+\begin{equation}
+    y^\alpha_{n,t+1}
+    =
+    \frac{
+    \widetilde{\epsilon}_{n,t+1}
+    -
+    \overline{\widetilde{\epsilon}}_{t+1}
+    }{
+    s_{\widetilde{\epsilon},t+1}
+    },
+    \label{eq:alpha-standardized-target}
+\end{equation}
+where \(\overline{\widetilde{\epsilon}}_{t+1}\) and \(s_{\widetilde{\epsilon},t+1}\) are the cross-sectional mean and standard deviation in month \(t+1\). The stock-level predictor vector \(x^\alpha_{n,t}\) is separate from the factor-timing vector \(x^F_{k,t}\); it contains lagged valuation, profitability, investment, momentum, size, beta, residual-history, residual-volatility, and analyst variables. XGBoost is trained on a rolling 120-month window to predict \(y^\alpha_{n,t+1}\),
+\begin{equation}
+    \widehat{\alpha}_{n,t}
+    =
+    \widehat{m}_t(x^\alpha_{n,t})
+    \approx
+    \mathbb E\!\left[y^\alpha_{n,t+1}\mid x^\alpha_{n,t}\right].
+    \label{eq:alpha-prediction}
+\end{equation}
+The forecast is used as a sign-preserving residual-return adjustment: high predicted residual returns can increase existing overweights, and low predicted residual returns can increase existing underweights. The rule does not create a separate long-short residual-return portfolio. Appendix~\ref{app:residual} reports the residual-target construction, stock-level feature groups, XGBoost hyperparameters, training window, target standardization, and the mathematical definition of the adjustment vector in Equations~\eqref{eq:alpha-score-standardization}--\eqref{eq:alpha-adjustment-vector}.
+
+\subsection{Portfolio Construction and Performance Measures}
+\label{sec:method-portfolio}
+
+Portfolio construction maps factor-level weights into stock-level holdings. Each benchmark-relative factor portfolio \(\mathbf q^k_t\) from Section~\ref{sec:method-factor} is already a vector of stock-level active weights: \(q^k_{n,t}\) is the active weight assigned to stock \(n\) by factor portfolio \(k\). The factor-weight vector \(\boldsymbol\omega^v_t\) does not directly give stock holdings; it gives the weights assigned to the four factor portfolios. The performance measures follow benchmark-relative active-management practice \citep{treynor1973, grinold1989, roll1992, jorion2003, cremerspetajisto2009}, while turnover and cost reporting follow evidence that implementation frictions can materially affect characteristic strategies \citep{demiguel2009optimal, balduzzilynch1999, novymarxvelikov2016}.
+
+For the static factor allocation, dynamic factor allocation, and regime-adjusted dynamic allocation variants,
+\[
+    v\in\{\mathrm{static},\mathrm{dyn},\mathrm{reg}\},
+\]
+the stock-level active vector is
+\begin{equation}
+    \mathbf a^{v}_t
+    =
+    \sum_{k\in\mathcal K}\omega^{v}_{k,t}\mathbf q_t^k,
+    \label{eq:factor-active-combination}
+\end{equation}
+or, element by element,
+\[
+    a^{v}_{n,t}
+    =
+    \sum_{k\in\mathcal K}\omega^{v}_{k,t}q^k_{n,t},
+    \qquad n\in\mathcal E_t.
+\]
+Thus \(\mathbf a^{v}_t\) is the intended benchmark-relative active position in individual stocks before applying the active-budget parameter and the long-only constraint.
+
+The active-budget parameter \(B\) scales this stock-level active vector and adds it to benchmark weights. Because some entries can be negative, the long-only map \(\mathcal N_+\) clips negative entries and renormalizes the remaining weights to sum to one. For each month \(t\), define
+\begin{equation}
+    \mathcal N_+:
+    \mathbb R^{|\mathcal E_t|}
+    \rightarrow
+    \{\mathbf w\in\mathbb R^{|\mathcal E_t|}_+:
+    \sum_{n\in\mathcal E_t}w_n=1\},
+    \qquad
+    [\mathcal N_+(\mathbf x)]_n
+    =
+    \frac{\max(x_n,0)}
+    {\sum_{i\in\mathcal E_t} \max(x_i,0)},
+    \qquad n\in\mathcal E_t,
+    \label{eq:long-only-normalization}
+\end{equation}
+when the denominator is positive. The implemented long-only portfolio at active budget \(B\) is
+\begin{equation}
+    \widetilde{\mathbf w}^{v}_t(B)
+    =
+    \mathbf b_t+B\mathbf a^{v}_t,
+    \qquad
+    \mathbf w^{v}_t(B)
+    =
+    \mathcal N_+(\widetilde{\mathbf w}^{v}_t(B)),
+    \qquad
+    v\in\{\mathrm{static},\mathrm{dyn},\mathrm{reg}\}.
+    \label{eq:base-portfolio-construction}
+\end{equation}
+The static factor allocation, dynamic factor allocation, and regime-adjusted dynamic allocation returns are computed from the implemented stock weights \(\mathbf w^v_t(B)\), not directly from the factor weights \(\boldsymbol\omega^v_t\) or from the raw active vector \(\mathbf a^v_t\).
+
+The full strategy starts from the regime-adjusted implemented portfolio and then applies the sign-preserving residual-return adjustment from Section~\ref{sec:method-residual}. Let \(\boldsymbol\eta_t\) denote the stock-level residual-return adjustment constructed from \(\widehat{\alpha}_{n,t}\); its formal definition is in Appendix~\ref{app:residual}, Equations~\eqref{eq:alpha-score-standardization}--\eqref{eq:alpha-adjustment-vector}. The full implemented portfolio is
+\begin{equation}
+    \mathbf w^{\mathrm{full}}_t(B)
+    =
+    \mathcal N_+\!\left(
+    \mathbf w^{\mathrm{reg}}_t(B)
+    +
+    1.5B\,\boldsymbol\eta_t
+    \right).
+    \label{eq:full-residual-adjustment}
+\end{equation}
+This adjustment is also stock-level. It is applied only after the factor weights have already been mapped into stock-level holdings. All results use implemented weights after clipping and renormalization, not unconstrained active vectors. Appendix~\ref{app:portfolio} reports the active-budget grid, fallback cases for \(\mathcal N_+\), and the monthly implementation order.
+
+For performance evaluation, let \(v\in\{\mathrm{static},\mathrm{dyn},\mathrm{reg},\mathrm{full}\}\) denote any implemented strategy variant. Portfolio, benchmark, and active returns are
+\begin{align}
+    R_{b,t+1}
+    &=
+    \mathbf b_t'\mathbf r_{t+1},\\
+    R^v_{p,t+1}(B)
+    &=
+    (\mathbf w^v_t(B))'\mathbf r_{t+1},\\
+    r^{\mathrm{active},v}_{t+1}(B)
+    &=
+    R^v_{p,t+1}(B)-R_{b,t+1}.
+    \label{eq:method-active-return}
+\end{align}
+Tracking error, information ratio, active share, and return-adjusted turnover are
+\begin{align}
+    \mathrm{TE}^v(B)
+    &=
+    \sqrt{12}\operatorname{sd}(r^{\mathrm{active},v}_{t+1}(B)),\\
+    \mathrm{IR}^v(B)
+    &=
+    \frac{12\overline{r}^{\mathrm{active},v}(B)}{\mathrm{TE}^v(B)},\\
+    \mathrm{ActiveShare}^v_t(B)
+    &=
+    \frac12\sum_{n\in\mathcal E_t} |w^v_{n,t}(B)-b_{n,t}|,\\
+    w^{\mathrm{pre},v}_{n,t}(B)
+    &=
+    \frac{w^v_{n,t-1}(B)(1+r_{n,t})}{1+R^v_{p,t}(B)},\\
+    \mathrm{Turnover}^v_t(B)
+    &=
+    \frac12\sum_{n\in\mathcal E_t} |w^v_{n,t}(B)-w^{\mathrm{pre},v}_{n,t}(B)|.
+    \label{eq:performance-measures}
+\end{align}
+Transaction-cost returns subtract one-way cost times realized turnover. Absolute performance is summarized with annualized return, annualized volatility, maximum drawdown, and the return-to-volatility statistic. Appendix~\ref{app:portfolio} reports the complete portfolio-formation algorithm, active-budget grid, long-only mapping, turnover calculation, transaction-cost formula, and performance-measure formulas.

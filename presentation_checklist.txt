@@ -1,0 +1,8 @@
+- 5 main slides only for the timed talk
+- Research question appears on slide 1 and is answered on slide 5
+- Total spoken script is approximately 4 minutes
+- No dense equations
+- LaTeX-rendered model-map formulas appear on slide 3
+- One clear visual per slide
+- File name follows the required pattern: SESSIONNUMBER_ZHOU_YILIN_14807009.pptx
+- Backup slides are included only for questions

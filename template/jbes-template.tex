@@ -1,0 +1,330 @@
+\documentclass[12pt]{article}
+\usepackage{amsmath}
+\usepackage{graphicx,psfrag,epsf}
+\usepackage{enumerate}
+\usepackage{natbib}
+\renewcommand\bibsection{\section{\refname}}
+
+\usepackage{url} % not crucial - just used below for the URL 
+\usepackage{hyperref}
+% \usepackage[nottoc]{tocbibind}
+
+%\pdfminorversion=4
+% NO
+
+
+% DON'T change margins - should be 1 inch all around.
+\addtolength{\oddsidemargin}{-.5in}%
+\addtolength{\evensidemargin}{-.5in}%
+\addtolength{\textwidth}{1in}%
+\addtolength{\textheight}{1.3in}%
+\addtolength{\topmargin}{-.8in}%
+
+%\bibliographystyle{natbib}
+
+\def\spacingset#1{\renewcommand{\baselinestretch}%
+{#1}\small\normalsize} \spacingset{1}
+
+\newcommand{\thesistitle}{Your Thesis Title Goes Here}
+\newcommand{\theauthor}{First Last}
+\newcommand{\studentid}{12345678}
+\newcommand{\programme}{BSc Programme Name}
+\newcommand{\institution}{University of Amsterdam}
+\newcommand{\department}{Faculty of Economics \& Business}
+\newcommand{\supervisor}{Prof. Dr. A. Supervisor}
+\newcommand{\thesisdate}{\today}
+
+% ── Hyperref setup ────────────────────────────────────────────────────────────
+\hypersetup{
+    colorlinks=true,
+    linkcolor=black,
+    urlcolor=blue,
+    pdftitle={\thesistitle},
+    pdfauthor={\theauthor}
+}
+
+% ══════════════════════════════════════════════════════════════════════════════
+\begin{document}
+\pagenumbering{gobble}   % no page number on title page
+
+% ── Title page ────────────────────────────────────────────────────────────────
+\begin{titlepage}
+    \centering
+
+    % Header image — replace 'header.jpg' with your file name
+    \includegraphics[width=0.5 \linewidth]{logoUvA_en}\\[2em]
+
+    % Institution & programme
+    {\large \institution}\\[0.3em]
+    {\normalsize \department}\\[0.3em]
+    {\normalsize \programme}\\[2.5em]
+
+    % Title
+    \rule{\linewidth}{0.5pt}\\[0.6em]
+    {\LARGE \bfseries \thesistitle}\\[0.4em]
+    \rule{\linewidth}{0.5pt}\\[2em]
+
+    % Author block
+    {\large \theauthor}\\[0.3em]
+    {\normalsize Student ID: \studentid}\\[2.5em]
+
+    % Supervisor / second reader
+    {\small
+        \begin{tabular}{rl}
+            \textit{Supervisor:}     & \supervisor   
+        \end{tabular}
+    }\\[2.5em]
+
+    % Date
+    {\normalsize \thesisdate}
+
+    \vfill
+\end{titlepage}
+
+% ── Abstract page ─────────────────────────────────────────────────────────────
+\newpage
+\pagenumbering{arabic}
+
+\begin{abstract}
+    \noindent
+    Replace this text with your abstract. The abstract should concisely
+    summarise the research question, methodology, main findings, and
+    conclusions of your thesis. Aim for 150–250 words.
+\end{abstract}
+
+% ── Table of contents (optional — remove if not needed) ───────────────────────
+\newpage
+\tableofcontents
+
+% %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+% \if0\blind
+% {
+%   \title{\bf Title}
+%   \author{Author 1\thanks{
+%     The authors gratefully acknowledge \textit{please remember to list all relevant funding sources in the unblinded version}}\hspace{.2cm}\\
+%     Department of YYY, University of XXX\\
+%     and \\
+%     Author 2 \\
+%     Department of ZZZ, University of WWW}
+%   \maketitle
+% } \fi
+
+% \if1\blind
+% {
+%   \bigskip
+%   \bigskip
+%   \bigskip
+%   \begin{center}
+%     {\LARGE\bf Title}
+% \end{center}
+%   \medskip
+% } \fi
+
+% \bigskip
+% \begin{abstract}
+% The text of your abstract.  200 or fewer words.
+% \end{abstract}
+
+% \noindent%
+% {\it Keywords:}  3 to 6 keywords, that do not appear in the title
+% \vfill
+
+\newpage
+\spacingset{1.45} % DON'T change the spacing!
+\section{Introduction}
+\label{sec:intro}
+
+Body of paper. Margins in this document are roughly 0.75 inches all
+around, letter size paper.
+
+\begin{figure}
+\begin{center}
+\includegraphics[width=3in]{fig1.pdf}
+\end{center}
+\caption{Consistency comparison in fitting surrogate model in the tidal
+power example. \label{fig:first}}
+\end{figure}
+
+\begin{table}
+\caption{D-optimality values for design $X$ under five different scenarios.  \label{tab:tabone}}
+\begin{center}
+\begin{tabular}{rrrrr}
+one & two & three & four & five\\\hline
+1.23 & 3.45 & 5.00 & 1.21 & 3.41 \\
+1.23 & 3.45 & 5.00 & 1.21 & 3.42 \\
+1.23 & 3.45 & 5.00 & 1.21 & 3.43 \\
+\end{tabular}
+\end{center}
+\end{table}
+
+\begin{itemize}
+\item Note that the sections included in this template are for reference only. You may change the setup in agreement with your supervisor
+\item Note that figures and tables (such as Figure~\ref{fig:first} and
+Table~\ref{tab:tabone}) should appear in the paper, not at the end or
+in separate files. There are many LATEX packages that can help improve your tables, including \texttt{booktabs}, \texttt{siunitx}, \texttt{sidewaystable}, and many more.
+\end{itemize}
+
+\section{Literature review}
+\label{sec:lit-review}
+
+\section{Methods \& Data}
+\label{sec:meth}
+Don't take any of these section titles seriously. They're just for
+illustration. You may use your own section design based on discussions with your thesis supervisor. For example, you can split the Methods and Data sections into two separate sections. The same goes for the Conclusion and Discussion sections.
+
+\section{Empirical results}
+\label{sec:empirical-results}
+This section will be just long enough to illustrate what a full page of
+text looks like, for margins and spacing.
+
+
+\cite{Campbell02}, \cite{Schubert13}, \cite{Chi81}
+
+
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+{\bf With this spacing we have 30 lines per page.}
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+The quick brown fox jumped over the lazy dog.
+
+
+
+\section{Discussion \& Conclusion}
+\label{sec:conc}
+
+\bibliographystyle{chicago}
+
+\bibliography{Bibliography-MM-MC}
+
+
+
+\newpage
+\section{Appendix}
+You should be very selective when adding tables and figures to your Appendix. Note that supervisors and second readers do not like to go over superfluous results.
+
+% \newpage
+% \bigskip
+% \begin{center}
+% {\large\bf SUPPLEMENTARY MATERIAL}
+% \end{center}
+
+% \begin{description}
+
+% \item[Title:] Brief description. (file type)
+
+% \item[R-package for  MYNEW routine:] R-package ÒMYNEWÓ containing code to perform the diagnostic methods described in the article. The package also contains all datasets used as examples in the article. (GNU zipped tar file)
+
+% \item[HIV data set:] Data set used in the illustration of MYNEW method in Section~ 3.2. (.txt file)
+
+% \end{description}
+\end{document}

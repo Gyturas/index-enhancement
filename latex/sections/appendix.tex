@@ -1,0 +1,436 @@
+\section{Implementation and Replication Details}
+\label{app:replication-details}
+
+This appendix supports replication of the empirical design in Section~\ref{sec:model-methodology}. It records timing conventions, variable construction, tuning windows, model parameters, support alignment, portfolio implementation, and evaluation formulas. Appendix Table~\ref{tab:replication-map} maps each main methodology subsection to the corresponding replication details.
+
+\begin{table}[H]
+    \centering
+    \caption{Replication map.}
+    \label{tab:replication-map}
+    \label{app:replication-map}
+    \resizebox{\linewidth}{!}{
+    \begin{tabular}{llll}
+        \toprule
+        Step & Main-text section & Appendix subsection & Output object \\
+        \midrule
+        Data alignment & Section~\ref{sec:method-data} & Appendix~\ref{app:info-set} & \(\mathcal U_t,\mathcal E_t,\mathbf b_t,\mathbf r_{t+1}\) \\
+        Factor portfolios & Section~\ref{sec:method-factor} & Appendix~\ref{app:factor-construction} & \(\mathbf q^k_t,f^k_{t+1}\) \\
+        Dynamic allocation & Section~\ref{sec:method-timing} & Appendix~\ref{app:factor-timing} & \(\boldsymbol\omega^{\mathrm{static}}_t,\boldsymbol\omega^{\mathrm{dyn}}_t\) \\
+        Regime adjustment & Section~\ref{sec:method-regime} & Appendix~\ref{app:regime} & \(p_t,\boldsymbol\omega^{\mathrm{reg}}_t\) \\
+        Residual prediction & Section~\ref{sec:method-residual} & Appendix~\ref{app:residual} & \(\widehat{\alpha}_{n,t},\boldsymbol\eta_t\) \\
+        Portfolio evaluation & Section~\ref{sec:method-portfolio} & Appendix~\ref{app:portfolio} & \(\mathbf w^v_t(B)\), returns, TE, IR, turnover \\
+        \bottomrule
+    \end{tabular}}
+\end{table}
+
+\paragraph{Replication checklist.}
+\label{app:replication-checklist}
+The empirical workflow is replicated in the following order:
+\begin{enumerate}
+    \item Build the monthly S\&P 500 universe and benchmark weights.
+    \item Align CRSP, Compustat, I/B/E/S, and macro variables to month-end \(t\).
+    \item Construct characteristic signals.
+    \item Construct benchmark-relative factor portfolios.
+    \item Estimate static factor allocation.
+    \item Estimate dynamic factor allocation and select \(\lambda_t^*\).
+    \item Estimate bear probability \(p_t\).
+    \item Compute regime-adjusted factor weights.
+    \item Estimate the rolling residual-return target.
+    \item Train the XGBoost residual-return model.
+    \item Compute the sign-preserving residual-return adjustment.
+    \item Form implemented long-only portfolios for each active budget.
+    \item Compute returns, active returns, turnover, active share, tracking error, information ratio, drawdown, and transaction-cost returns.
+    \item Generate main-text tables and appendix diagnostics.
+\end{enumerate}
+
+\subsection{Information Set and Evaluation Support}
+\label{app:info-set}
+
+This subsection provides the replication details for Section~\ref{sec:method-data}. The timing convention is monthly. At the end of month \(t\), the implementation observes S\&P 500 membership, market equity, lagged firm characteristics, lagged analyst variables, lagged factor histories, and lagged macro-financial predictors. It then forms target weights for the return from \(t\) to \(t+1\). Returns are observed after the month ends and are used only for evaluation or for training targets dated \(t+1\).
+
+At each formation month \(t\), \(\mathcal U_t\) denotes the reconstructed S\&P 500 universe observed at the portfolio-formation date. Signal values, predictor histories, and model estimates use information available at the end of month \(t\). For historical evaluation, the backtest then aligns benchmark and strategy calculations to the common realized-return support \(\mathcal E_t\subseteq\mathcal U_t\), defined as the subset of names with valid returns from \(t\) to \(t+1\). Benchmark weights, characteristic ranks, target weights, realized returns, active share, and turnover are computed on this common support. This convention avoids comparing strategies on different return supports, but it is an evaluation convention rather than a real-time return-availability assumption and may not fully capture delisting-return economics.
+
+Names outside \(\mathcal E_t\) receive zero evaluation weight in that month. Benchmark market-capitalization weights are renormalized over \(\mathcal E_t\), and the same support is used for all enhanced portfolios. The convention is applied symmetrically to the benchmark and all strategy variants. It avoids assigning artificial returns to missing-return observations.
+
+\paragraph{Algorithm A.1. Monthly information-set and evaluation-support alignment.}
+\begin{enumerate}
+    \item At month-end \(t\), identify the reconstructed S\&P 500 constituent set \(\mathcal U_t\).
+    \item Keep names with valid identifiers and market equity.
+    \item Merge lagged accounting, price, analyst, factor-history, and macro-financial variables available at or before month-end \(t\).
+    \item Identify \(\mathcal E_t\), the subset with an observed return from \(t\) to \(t+1\).
+    \item Renormalize benchmark weights on \(\mathcal E_t\) using Equation~\eqref{eq:evaluation-benchmark-weight}.
+    \item Construct ranks, target weights, benchmark returns, strategy returns, active share, and turnover on \(\mathcal E_t\).
+    \item Record missing-return names as absent from the evaluation support and do not impute returns.
+\end{enumerate}
+
+\subsection{Characteristic Definitions and Factor Construction}
+\label{app:factor-construction}
+
+This subsection provides the replication details for Section~\ref{sec:method-factor}. The four characteristics in \(\mathcal K=\{\EY,\GP,\INV,\MOM\}\) are constructed as monthly stock-level signals and then converted into benchmark-relative active vectors.
+
+The value signal is earnings yield, using \(EP^{\mathrm{exi}}\) when available. In the exact-holdings reconstruction, book-to-market is used as a fallback value signal when earnings yield is missing. Gross profitability is the Compustat-based gross-profitability variable \(GP\). Conservative investment is the investment signal coded so that larger values indicate lower asset growth; if the directly constructed conservative-investment variable is unavailable, it is rebuilt as the negative of the investment-growth measure. Momentum is the prior return continuation signal \(MOM\), constructed over months \(t-12\) to \(t-2\), excluding the most recent month.
+
+Accounting-based variables are aligned using public-date information so that only information available before formation month \(t\) enters the signal. Stocks with missing signals for a given characteristic are excluded from that characteristic sort for that month. The implementation does not use cross-sectional winsorization or standardization for the factor sorts; it uses the ordinal rank of the raw valid signal.
+
+For each characteristic \(k\in\mathcal K\), sorting is done on the valid-signal subset of \(\mathcal E_t\). The high and low groups are the top and bottom 30\% of valid-signal stocks by count. This is a fixed implementation choice and is not selected in sample. Each leg is value-weighted using market equity, equivalently benchmark weights renormalized within the leg. If too few valid observations are available for a characteristic-month, the active vector for that characteristic-month is set to zero.
+
+\paragraph{Algorithm A.2. Constructing benchmark-relative factor portfolios.}
+\begin{enumerate}
+    \item For month \(t\), start from the aligned support \(\mathcal E_t\).
+    \item For each characteristic \(k\in\mathcal K\), keep names with a valid signal and positive benchmark weight.
+    \item Sort names in ascending order by the characteristic signal.
+    \item Assign the bottom 30\% by count to \(L_t^k\) and the top 30\% by count to \(H_t^k\).
+    \item Value-weight the high group and the low group using market equity.
+    \item Construct the zero-investment active vector \(\mathbf q_t^k\) from Equation~\eqref{eq:factor-active-vector}.
+    \item Compute realized factor payoff \(f^k_{t+1}\) from Equation~\eqref{eq:factor-return-vector}.
+\end{enumerate}
+
+The relevant implementation outputs are the monthly characteristic active vectors, factor returns, and high-minus-low payoff series used by the static allocation, dynamic allocation, residual-return target, and portfolio-formation steps.
+
+\subsection{Static and Dynamic Factor Allocation}
+\label{app:factor-timing}
+
+This subsection provides the replication details for Section~\ref{sec:method-timing}. Static allocation is the baseline allocation across the four factor payoffs. Dynamic allocation uses lagged predictors to allow time variation, with shrinkage toward the static allocation.
+
+The static score vector is computed using Equation~\eqref{eq:static-factor-score} with ridge constant \(\eta=10^{-4}\). Negative static scores are clipped to zero and the remaining scores are normalized to sum to one. If all scores are non-positive, the allocation falls back to equal factor weights.
+
+The dynamic predictor set contains lagged three-month and twelve-month factor returns, lagged three-month factor volatility, real yields, yield-curve slope, yield changes, credit-spread variables, and recent market excess returns. Predictors are standardized with training-sample means and standard deviations only. The static embedding, augmented interaction-return vector, four-block coefficient ordering, and compression map are defined in Equations~\eqref{eq:timing-static-target}--\eqref{eq:timing-score-compression}. The closed-form estimator in Equation~\eqref{eq:timing-closed-form} is computed in interaction-return space so that predictor values enter through factor-specific timing interactions. Equation~\eqref{eq:timing-weight-normalization} defines \(\mathcal P\), which clips and normalizes the four scores into nonnegative four-factor weights that sum to one, with equal weights as the fallback when every raw score is non-positive.
+
+With \(M=4(1+p)\), the first-order condition for Equation~\eqref{eq:timing-objective}, before the numerical inversion ridge, is
+\[
+    \widehat{\boldsymbol\mu}_{g,t}
+    -
+    \widehat{\boldsymbol\Sigma}_{g,t}\boldsymbol\theta
+    -
+    \lambda(\boldsymbol\theta-\boldsymbol\theta^{\mathrm{static}}_t)
+    =
+    \mathbf 0,
+\]
+so
+\[
+    (\widehat{\boldsymbol\Sigma}_{g,t}+\lambda I_M)\boldsymbol\theta
+    =
+    \widehat{\boldsymbol\mu}_{g,t}
+    +
+    \lambda\boldsymbol\theta^{\mathrm{static}}_t.
+\]
+This yields the closed-form solution used for each candidate \(\lambda\), with the implementation adding \(10^{-8}I_M\) to the left-hand matrix for numerical stability.
+
+The shrinkage grid is
+\[
+\begin{aligned}
+\lambda\in\{&
+0,10^{-4},3\cdot10^{-4},10^{-3},3\cdot10^{-3},10^{-2},\\
+&3\cdot10^{-2},10^{-1},3\cdot10^{-1},1,3,5,10,20,30,40,\\
+&50,60,70,80,90,100,300,1000,3000,10000,30000,100000\}.
+\end{aligned}
+\]
+The estimator uses an initial 240-month training history, a 12-month validation window, and a one-month test month, then rolls forward by one month. For each candidate \(\lambda\), the implementation stores the long-only validation returns generated across expanding-window splits up to the current test date. The selected \(\lambda_t^*\) is the candidate with the highest realized validation return-to-volatility statistic on that accumulated validation record. After the selected model produces raw factor scores, negative scores are clipped and the remaining scores are normalized to sum to one. If no timing model can be estimated or all scores are non-positive, the procedure falls back to the static or equal-weight factor allocation as appropriate.
+
+\paragraph{Algorithm A.3. Static and dynamic factor allocation.}
+\begin{enumerate}
+    \item Estimate expanding-window factor mean and covariance using realized factor payoffs available before the validation or test month.
+    \item Compute static factor scores from Equation~\eqref{eq:static-factor-score}.
+    \item Clip negative scores and normalize to obtain \(\boldsymbol\omega^{\mathrm{static}}_t\).
+    \item Build lagged factor and macro-financial predictors and standardize them using training data.
+    \item For each \(\lambda\) in the grid, compute the closed-form estimator in Equation~\eqref{eq:timing-closed-form}.
+    \item Convert validation-month timing coefficients from \(\mathbb R^{4(1+p)}\) to four raw factor scores in \(\mathbb R^4\) using Equation~\eqref{eq:timing-score-compression}.
+    \item Clip and normalize the four raw scores into nonnegative weights that sum to one using \(\mathcal P\) in Equation~\eqref{eq:timing-weight-normalization}.
+    \item Append the resulting long-only validation returns to the candidate's validation-return record.
+    \item Select \(\lambda_t^*\) by accumulated validation return-to-volatility statistic.
+    \item Apply \(\widehat{\boldsymbol\theta}_t(\lambda_t^*)\) to the one-month test date to obtain \(\boldsymbol\omega^{\mathrm{dyn}}_t\).
+\end{enumerate}
+
+The output used in the main results is the monthly sequence of static and dynamic factor weights. Auxiliary factor information-coefficient evidence is reported in Appendix~\ref{app:factor-ic}; the main portfolio evaluation is reported in Section~\ref{sec:results}.
+
+\subsection{Bear Probability and Regime-Adjusted Factor Weights}
+\label{app:regime}
+
+This subsection provides the replication details for Section~\ref{sec:method-regime}. The regime component estimates a supervised bear-market probability and maps it into factor weights. It is not a cash-timing rule.
+
+The price-based bear label \(s_t\) is based on market drawdown and recovery logic. The broader stress information used for model inputs includes market returns, realized volatility, downside volatility, drawdown, VIX, credit spreads, and the yield-curve slope. Features are lagged to the formation date and standardized using training data.
+
+The selected explanatory vector \(\boldsymbol z_t\) is built only from information inside the current expanding training window. Candidate variables must have at least 80\% nonmissing observations in the training window. Within each economic feature block, variables are ranked by their absolute training-sample correlation with the next-month bear target, and at most the two strongest variables are retained. Stable core variables are retained when they satisfy the same nonmissing-coverage rule. Missing values are filled with training-window medians before standardization. This screening step is repeated through time, so the set of regime predictors can change across test months without using future data.
+
+The classifier is an elastic-net logistic regression estimated with weighted likelihood contributions. For a training window \(\mathcal T_t\), define \(n_{1,t}\) and \(n_{0,t}\) as the numbers of bear and non-bear target observations. The label-reliability weight and class-balance weight are
+\begin{equation}
+    \begin{aligned}
+    a_{\tau,t}
+    &=
+    \begin{cases}
+    1, & \text{the rule-based and statistical labels agree for the target month},\\
+    0.25, & \text{the two labels disagree},
+    \end{cases}\\[0.5em]
+    b_{\tau,t}
+    &=
+    \begin{cases}
+    |\mathcal T_t|/(2n_{1,t}), & y_{\tau+1}=1,\\
+    |\mathcal T_t|/(2n_{0,t}), & y_{\tau+1}=0.
+    \end{cases}
+    \end{aligned}
+    \label{eq:regime-observation-weights}
+\end{equation}
+The likelihood weight is \(w_{\tau,t}=a_{\tau,t}b_{\tau,t}\). Thus the logistic likelihood part is
+\begin{equation}
+    \sum_{\tau\in\mathcal T_t}
+    w_{\tau,t}
+    \left[
+    y_{\tau+1}\log p_{\tau}
+    +(1-y_{\tau+1})\log(1-p_{\tau})
+    \right],
+    \qquad
+    p_{\tau}=\Lambda(\gamma_0+\boldsymbol\gamma'\boldsymbol z_{\tau}).
+    \label{eq:regime-weighted-likelihood}
+\end{equation}
+The elastic-net penalty is applied to the slope coefficients. The regularization grid is
+\[
+C\in\{0.03,0.10,0.30,1.00,3.00\},
+\qquad
+\alpha\in\{0,0.25,0.50,0.75,1.00\},
+\]
+where \(C\) controls inverse penalty strength and \(\alpha\) is the elastic-net mixing parameter. Tuning uses three time-series validation splits with a 24-month validation block inside the expanding training sample, and candidate models are selected by weighted validation log loss. A training window is used only when it contains at least 8 bear and 30 non-bear target observations. If the validation step cannot be completed, the implementation falls back to fixed regularization values.
+
+The out-of-sample probability \(p_t\) is computed with Equation~\eqref{eq:regime-probability} and converted into \(h_t\) using the neutral band in Equation~\eqref{eq:regime-h}. Equation~\eqref{eq:regime-adjusted-weights} then increases profitability and conservative-investment weights when \(h_t\) is positive and reduces earnings-yield and momentum weights, with the opposite adjustment when \(h_t\) is negative. Because the adjustment only changes the allocation across factor portfolios, it does not change total equity exposure.
+
+\paragraph{Algorithm A.4. Bear probability and regime-adjusted factor weights.}
+\begin{enumerate}
+    \item Construct the next-month price-based bear target \(y_{t+1}\).
+    \item Build lagged market, volatility, downside-risk, drawdown, VIX, credit, and rate features.
+    \item Keep variables with at least 80\% training-window coverage.
+    \item Within each feature block, retain at most the two variables with the largest absolute training-sample correlation with the bear target.
+    \item Fill missing values with training-window medians and standardize predictors with training-window moments.
+    \item Assign likelihood weights from label agreement and bear/non-bear class balance.
+    \item Estimate elastic-net logistic regression on the expanding training sample.
+    \item Select tuning parameters using weighted time-series validation log loss when feasible.
+    \item Predict out-of-sample bear probability \(p_t\) with Equation~\eqref{eq:regime-probability}.
+    \item Convert \(p_t\) into \(h_t\) using Equation~\eqref{eq:regime-h}.
+    \item Apply Equation~\eqref{eq:regime-adjusted-weights} to obtain \(\boldsymbol\omega^{\mathrm{reg}}_t\).
+\end{enumerate}
+
+Classification metrics in Section~\ref{sec:results} are computed from out-of-sample predicted and realized bear labels. Accuracy is the share of correctly classified months, precision is the share of predicted bear months that are realized bear months, recall is the share of realized bear months identified by the model, and specificity is the share of non-bear months correctly classified.
+
+\subsection{Residual-Return Prediction and Sign-Preserving Adjustment}
+\label{app:residual}
+
+This subsection provides the replication details for Section~\ref{sec:method-residual}. The residual-return model constructs a stock-level prediction target after benchmark and factor payoffs are removed through a rolling projection. The resulting prediction is used only to refine existing active positions.
+
+For each stock-month, benchmark and factor betas are estimated with Equation~\eqref{eq:alpha-beta-regression} using a 60-month rolling window and at least 36 valid observations. The benchmark return is the common-support S\&P 500 benchmark return. Factor returns are the realized benchmark-relative factor payoffs from Section~\ref{sec:method-factor}. The estimated residual target is Equation~\eqref{eq:alpha-residual-target}. Within each realized month, these residuals are winsorized at the 1st and 99th percentiles and standardized according to Equation~\eqref{eq:alpha-standardized-target}. This standardized residual target \(y^\alpha_{n,t+1}\), not the unstandardized residual itself, is the XGBoost training target.
+
+The stock-level feature groups are valuation, profitability, investment, momentum, size, rolling benchmark and factor betas, historical residual features, residual volatility, and analyst forecast variables. Features are lagged to the formation date. Missing feature values are left for the tree model's missing-value handling when the model supports them.
+
+The XGBoost regressor uses a rolling 120-month training window and a one-month test month. The hyperparameters are: 200 trees, maximum depth 3, learning rate 0.05, subsample 0.70, column subsample 0.70, minimum child weight 100, \(L_2\) regularization 10.0, squared-error objective, histogram tree method, and fixed random seed 42. Training observations are weighted so that months have approximately equal influence in the pooled stock-month training sample. A month is skipped if the available training or test sample is too small for a reliable cross-section.
+
+The sign-preserving residual-return adjustment starts from the active vector already implied by the regime-adjusted factor strategy, \(\mathbf a^{\mathrm{reg}}_t\). Predicted residual-return scores are winsorized, standardized within each month, and clipped to \([-3,3]\) before the portfolio rule is applied. Let \(z^\alpha_{n,t}\) denote this processed prediction score:
+\begin{equation}
+    z^\alpha_{n,t}
+    =
+    \operatorname{clip}_{[-3,3]}
+    \left(
+    \frac{\widehat{\alpha}^{\,w}_{n,t}-\overline{\widehat{\alpha}^{\,w}}_{t}}
+    {s_{\widehat{\alpha}^{\,w},t}}
+    \right),
+    \label{eq:alpha-score-standardization}
+\end{equation}
+where \(\widehat{\alpha}^{\,w}_{n,t}\) is the winsorized prediction and the mean and standard deviation are computed across month \(t\). The eligible high- and low-score tails are
+\begin{equation}
+    \begin{aligned}
+    H^\alpha_t
+    &=
+    \{n\in\mathcal E_t:
+    a^{\mathrm{reg}}_{n,t}>0,\,
+    z^\alpha_{n,t}\ge
+    Q_{0.90}(\{z^\alpha_{i,t}:a^{\mathrm{reg}}_{i,t}>0\})\},\\
+    L^\alpha_t
+    &=
+    \{n\in\mathcal E_t:
+    a^{\mathrm{reg}}_{n,t}<0,\,
+    z^\alpha_{n,t}\le
+    Q_{0.10}(\{z^\alpha_{i,t}:a^{\mathrm{reg}}_{i,t}<0\})\}.
+    \end{aligned}
+    \label{eq:alpha-adjustment-sets}
+\end{equation}
+If either candidate side has fewer than three names, the corresponding set is treated as empty. The raw residual-return adjustment is
+\begin{equation}
+    \widetilde{\eta}_{n,t}
+    =
+    \frac12
+    \frac{a^{\mathrm{reg}}_{n,t}\mathbf 1\{n\in H^\alpha_t\}}
+    {\sum_{i\in H^\alpha_t}a^{\mathrm{reg}}_{i,t}}
+    -
+    \frac12
+    \frac{(-a^{\mathrm{reg}}_{n,t})\mathbf 1\{n\in L^\alpha_t\}}
+    {\sum_{i\in L^\alpha_t}(-a^{\mathrm{reg}}_{i,t})},
+    \label{eq:alpha-raw-adjustment}
+\end{equation}
+with a side set to zero when its denominator is not positive. Finally, define
+\begin{equation}
+    \eta_{n,t}
+    =
+    \begin{cases}
+    \dfrac{\widetilde{\eta}_{n,t}-\overline{\widetilde{\eta}}_t}
+    {\sum_{i\in\mathcal E_t}
+    |\widetilde{\eta}_{i,t}-\overline{\widetilde{\eta}}_t|},
+    &
+    \sum_{i\in\mathcal E_t}
+    |\widetilde{\eta}_{i,t}-\overline{\widetilde{\eta}}_t|>0,\\
+    0,
+    &
+    \text{otherwise}.
+    \end{cases}
+    \label{eq:alpha-adjustment-vector}
+\end{equation}
+This vector \(\boldsymbol\eta_t\) is the residual-return adjustment used in Equation~\eqref{eq:full-residual-adjustment}. It increases only existing overweights with high predicted residual returns and only existing underweights with low predicted residual returns.
+
+\paragraph{Algorithm A.5. Residual-return prediction and sign-preserving adjustment.}
+\begin{enumerate}
+    \item Estimate rolling benchmark and factor betas for each stock.
+    \item Compute the realized next-month residual target.
+    \item Winsorize and standardize residual targets within month.
+    \item Build lagged stock-level feature vectors \(x^\alpha_{n,t}\).
+    \item Train XGBoost on the rolling 120-month stock-month sample.
+    \item Predict \(\widehat{\alpha}_{n,t}\) for the test month.
+    \item Identify the eligible positive-active and negative-active sets.
+    \item Increase only existing overweights for high predicted residual returns and only existing underweights for low predicted residual returns.
+    \item Demean, scale, and pass the result to the portfolio-formation step.
+\end{enumerate}
+
+Residual-return information-coefficient diagnostics and the cumulative IC figure are reported in Appendix~\ref{app:residual-ic}; the quintile evidence is reported in Section~\ref{sec:results-residual}.
+
+\subsection{Portfolio Formation and Performance Evaluation}
+\label{app:portfolio}
+
+This subsection provides the replication details for Section~\ref{sec:method-portfolio}. It defines the active-budget grid, long-only mapping, strategy variants, return calculations, turnover, transaction costs, and performance measures.
+
+The active-budget grid is
+\[
+B\in\{0.25,0.30,0.40,0.50,0.75,1.00\}.
+\]
+For each budget, the stock-level active vector is formed by combining the benchmark-relative factor portfolios with static, dynamic, or regime-adjusted factor weights. Specifically,
+\[
+    a^v_{n,t}
+    =
+    \sum_{k\in\mathcal K}\omega^v_{k,t}q^k_{n,t},
+    \qquad
+    v\in\{\mathrm{static},\mathrm{dyn},\mathrm{reg}\}.
+\]
+The strategy variants are: static factor allocation, dynamic factor allocation, regime-adjusted dynamic allocation, and the full strategy with residual-return adjustment. The first three variants are converted into implemented long-only weights using Equation~\eqref{eq:base-portfolio-construction}; the full strategy uses Equation~\eqref{eq:full-residual-adjustment}. If all candidate weights are clipped to zero or the normalization denominator is zero, the implementation falls back to the available benchmark or previous feasible normalized weight vector.
+
+For the full strategy, the residual-return adjustment from Equation~\eqref{eq:alpha-adjustment-vector} is added to the regime-adjusted portfolio before final long-only normalization. The implementation therefore evaluates realized holdings after the active-budget scaling, residual-return adjustment, clipping, and renormalization steps.
+
+Portfolio returns, benchmark returns, and active returns follow Equation~\eqref{eq:method-active-return}. Tracking error is annualized by multiplying the monthly standard deviation of active returns by \(\sqrt{12}\). The information ratio is annualized mean active return divided by annualized tracking error. Maximum drawdown is computed from cumulative monthly total returns. Active share is one-half of the sum of absolute differences between implemented portfolio weights and benchmark weights.
+
+For any evaluated variant \(v\in\{\mathrm{static},\mathrm{dyn},\mathrm{reg},\mathrm{full}\}\), return-adjusted turnover is
+\[
+    w^{\mathrm{pre},v}_{n,t}(B)
+    =
+    \frac{w^v_{n,t-1}(B)(1+r_{n,t})}{1+R^v_{p,t}(B)},
+    \qquad
+    \mathrm{Turnover}^v_t(B)
+    =
+    \frac12\sum_{n\in\mathcal E_t} |w^v_{n,t}(B)-w^{\mathrm{pre},v}_{n,t}(B)|.
+\]
+When a name is absent from the current or previous support, its missing weight is treated as zero. Transaction-cost returns subtract a one-way proportional cost times realized monthly turnover:
+\[
+    \widetilde R^v_{p,t+1}(B,c)
+    =
+    R^v_{p,t+1}(B)
+    -
+    c\,\mathrm{Turnover}^{v}_{t}(B).
+\]
+The cost grid is \(c\in\{0,0.001,0.0025,0.005\}\), corresponding to 0, 10, 25, and 50 basis points per unit of one-way turnover. The return-to-volatility statistic is annualized mean total return divided by annualized volatility.
+
+\paragraph{Algorithm A.6. Monthly portfolio formation and performance evaluation.}
+\begin{enumerate}
+    \item Select active budget \(B\).
+    \item Combine benchmark-relative factor portfolios \(\mathbf q^k_t\) using static, dynamic, or regime-adjusted factor weights to obtain \(\mathbf a^v_t\).
+    \item Add \(B\mathbf a^v_t\) to benchmark weights and apply long-only normalization.
+    \item For the full strategy, add the sign-preserving residual-return adjustment \(\boldsymbol\eta_t\) and apply long-only normalization again.
+    \item Compute benchmark, portfolio, and active returns on \(\mathcal E_t\).
+    \item Update active share and return-adjusted turnover.
+    \item Apply transaction-cost haircuts for the cost grid.
+    \item Aggregate annualized return, volatility, return-to-volatility statistic, tracking error, information ratio, active share, turnover, and drawdown.
+\end{enumerate}
+
+\section{Auxiliary Signal Diagnostics}
+\label{app:signal-diagnostics}
+
+These diagnostics are not the main evaluation criteria. They document signal behavior, while the main evaluation is implemented portfolio performance in Section~\ref{sec:results}.
+
+\subsection{Factor-Timing Diagnostics}
+\label{app:factor-ic}
+
+This subsection provides diagnostic details for Section~\ref{sec:results}. Section~\ref{sec:results} evaluates factor timing through the implemented dynamic-versus-static portfolio comparison. The factor information coefficient is a monthly cross-sectional correlation between timing-implied factor scores and subsequent relative factor payoffs.
+
+Figure~\ref{fig:appendix-factor-ic} reports cumulative factor information coefficients for the timing signal. The figure is included as a diagnostic only because information coefficients alone do not account for shrinkage, nonnegativity of factor weights, long-only normalization, active-budget scaling, or transaction costs.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{figures/results/factor_ic_cumulative.pdf}
+    \caption{Auxiliary factor-timing diagnostic: cumulative factor information coefficients.}
+    \label{fig:appendix-factor-ic}
+\end{figure}
+
+\subsection{Residual-Return Prediction Diagnostics}
+\label{app:residual-ic}
+
+This subsection provides auxiliary diagnostics for the residual-return prediction model in Section~\ref{sec:results-residual}. These diagnostics summarize signal behavior only; the main evaluation criterion remains implemented portfolio performance.
+
+\begin{table}[H]
+    \centering
+    \caption{Auxiliary residual-return prediction diagnostics. Pearson and Spearman ICs are monthly cross-sectional correlations between \(\widehat{\alpha}_{n,t}\) and \(y^\alpha_{n,t+1}\). The top-bottom residual spread compares realized residual returns for high- and low-prediction stocks.}
+    \label{tab:alpha-ic}
+    \resizebox{0.78\linewidth}{!}{\input{tables/results/alpha_ic.tex}}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{figures/results/alpha_ic_residual_spread.pdf}
+    \caption{Auxiliary residual-return prediction diagnostics over time. The upper panel plots cumulative Pearson and Spearman information coefficients. The lower panel plots cumulative wealth from the top-bottom residual-return spread.}
+    \label{fig:alpha-ic}
+\end{figure}
+
+Table~\ref{tab:alpha-ic} shows positive average Pearson and Spearman ICs of 0.0429 and 0.0441, with positive months in about 62\% of the sample. Figure~\ref{fig:alpha-ic} shows that the cumulative IC lines and top-bottom residual-spread wealth trend upward but are noisy. These diagnostics support the sign of the residual-return forecast, but they do not account for long-only normalization, active-budget scaling, turnover, or transaction costs.
+
+\section{Additional Portfolio and Cost Robustness}
+\label{app:robustness-details}
+
+These tables and figures support the robustness discussion in Section~\ref{sec:robustness} and the interpretation in Section~\ref{sec:discussion}. They are auxiliary robustness evidence, not additional methodology.
+
+\subsection{Stress-Window Results}
+\label{app:stress}
+
+This subsection provides robustness details for Section~\ref{sec:results}. Table~\ref{tab:crisis-period-performance} reports pre-specified stress-window performance. The table is descriptive and is not used as evidence of market-timing ability.
+
+\begin{table}[H]
+    \centering
+    \caption{Crisis-period implemented portfolio performance at active budget 1.00. Returns and drawdowns are cumulative within each pre-specified stress window; average factor weights are regime-adjusted weights.}
+    \label{tab:crisis-period-performance}
+    \resizebox{\linewidth}{!}{\input{tables/results/crisis_period_performance.tex}}
+\end{table}
+
+\subsection{Cumulative Total Wealth}
+\label{app:wealth}
+
+This subsection provides robustness details for Section~\ref{sec:results}. Figure~\ref{fig:appendix-total-wealth} plots cumulative total wealth for the benchmark and implemented enhanced strategies at active budget 1.00. The main text emphasizes cumulative active return because benchmark-relative performance is the object, but total wealth is included here for completeness.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{figures/results/portfolio_cumulative_wealth.pdf}
+    \caption{Cumulative total wealth for the benchmark and implemented enhanced strategies at active budget 1.00.}
+    \label{fig:appendix-total-wealth}
+\end{figure}
+
+\clearpage
+\begin{landscape}
+\subsection{Complete Transaction-Cost Grid}
+\label{app:cost-grid}
+
+This subsection provides robustness details for Section~\ref{sec:robustness}. Table~\ref{tab:appendix-tc-robustness} reports the full transaction-cost grid used to construct the shorter cost tables in Section~\ref{sec:robustness}. The reported costs are one-way proportional costs applied to realized monthly turnover.
+
+\begin{table}[H]
+    \centering
+    \caption{Complete transaction-cost robustness table for the full strategy across active budgets.}
+    \label{tab:appendix-tc-robustness}
+    \resizebox{\linewidth}{!}{\input{tables/results/transaction_cost_robustness.tex}}
+\end{table}
+\end{landscape}

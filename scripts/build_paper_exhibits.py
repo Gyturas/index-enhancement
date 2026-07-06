@@ -34,10 +34,10 @@ FACTOR_LABELS = {
 
 STRATEGY_LABELS = {
     "bench_ret": "Benchmark",
-    "port_ret_lt": "LT",
-    "port_ret_ft": "FT",
-    "port_ret_ft_rr": "FT + RR",
-    "port_ret_ft_rr_alpha": "FT + RR + Alpha",
+    "port_ret_lt": "Static factor allocation",
+    "port_ret_ft": "Dynamic factor allocation",
+    "port_ret_ft_rr": "Regime-adjusted dynamic allocation",
+    "port_ret_ft_rr_alpha": "Full strategy",
 }
 
 
@@ -97,7 +97,7 @@ def drawdown(ret):
     return w / w.cummax() - 1.0
 
 
-def rolling_sharpe(ret, window=60):
+def rolling_return_to_volatility(ret, window=60):
     r = pd.Series(ret, dtype=float)
     mu = r.rolling(window).mean()
     sd = r.rolling(window).std(ddof=0)
@@ -122,7 +122,7 @@ def perf_summary(ret):
         "n_months": len(ret),
         "ann_return": wealth.iloc[-1] ** (12.0 / len(ret)) - 1.0,
         "ann_vol": sd * np.sqrt(12.0),
-        "sharpe": np.sqrt(12.0) * ret.mean() / sd if sd > 0 else np.nan,
+        "ret_to_vol": np.sqrt(12.0) * ret.mean() / sd if sd > 0 else np.nan,
         "max_drawdown": dd.min(),
         "hit_rate": (ret > 0).mean(),
     })
@@ -141,7 +141,7 @@ def active_perf_summary(port_ret, bench_ret):
     return pd.Series({
         "ann_return": wealth.iloc[-1] ** (12.0 / len(port_ret)) - 1.0,
         "ann_vol": sd * np.sqrt(12.0),
-        "sharpe": np.sqrt(12.0) * port_ret.mean() / sd if sd > 0 else np.nan,
+        "ret_to_vol": np.sqrt(12.0) * port_ret.mean() / sd if sd > 0 else np.nan,
         "tracking_error": active_sd * np.sqrt(12.0),
         "information_ratio": np.sqrt(12.0) * active.mean() / active_sd if active_sd > 0 else np.nan,
     })
@@ -222,10 +222,10 @@ def xsec_zscore(s):
     return (s - s.mean()) / sd
 
 
-def build_same_side_overlay(active_base, alpha_score, tail_q=0.90, min_names=3):
+def build_sign_preserving_adjustment(active_base, alpha_score, tail_q=0.90, min_names=3):
     active = pd.Series(active_base).astype(float).replace([np.inf, -np.inf], np.nan).fillna(0.0)
     score = pd.to_numeric(pd.Series(alpha_score, index=active.index), errors="coerce")
-    overlay = pd.Series(0.0, index=active.index, dtype=float)
+    adjustment = pd.Series(0.0, index=active.index, dtype=float)
 
     long_mask = active > 0
     long_score = score[long_mask].dropna()
@@ -234,7 +234,7 @@ def build_same_side_overlay(active_base, alpha_score, tail_q=0.90, min_names=3):
         pick_long = long_mask & (score >= q_hi)
         base_long = active[pick_long].clip(lower=0.0)
         if base_long.sum() > 0:
-            overlay.loc[pick_long] += 0.5 * base_long / base_long.sum()
+            adjustment.loc[pick_long] += 0.5 * base_long / base_long.sum()
 
     short_mask = active < 0
     short_score = score[short_mask].dropna()
@@ -243,15 +243,15 @@ def build_same_side_overlay(active_base, alpha_score, tail_q=0.90, min_names=3):
         pick_short = short_mask & (score <= q_lo)
         base_short = (-active[pick_short]).clip(lower=0.0)
         if base_short.sum() > 0:
-            overlay.loc[pick_short] -= 0.5 * base_short / base_short.sum()
+            adjustment.loc[pick_short] -= 0.5 * base_short / base_short.sum()
 
-    overlay = overlay - overlay.mean()
-    denom = overlay.abs().sum()
+    adjustment = adjustment - adjustment.mean()
+    denom = adjustment.abs().sum()
     if denom > 0:
-        overlay = overlay / denom
+        adjustment = adjustment / denom
     else:
-        overlay[:] = 0.0
-    return overlay.to_numpy(dtype=float)
+        adjustment[:] = 0.0
+    return adjustment.to_numpy(dtype=float)
 
 
 def build_exact_factor_vector(month_df, signal_col, top_q=0.30, bottom_q=0.30):
@@ -411,18 +411,29 @@ def rebuild_monthly_portfolios():
             w_lt = normalize_long_only_stock_weights(bench_w + budget * active_lt, fallback=bench_w)
             w_ft = normalize_long_only_stock_weights(bench_w + budget * active_ft, fallback=bench_w)
             w_rr = normalize_long_only_stock_weights(bench_w + budget * active_rr, fallback=bench_w)
-            overlay = build_same_side_overlay(active_rr, g["pred_alpha_z"], tail_q=0.90)
-            w_rra = normalize_long_only_stock_weights(w_rr + 1.5 * budget * overlay, fallback=w_rr)
+            residual_adjustment = build_sign_preserving_adjustment(active_rr, g["pred_alpha_z"], tail_q=0.90)
+            w_rra = normalize_long_only_stock_weights(w_rr + 1.5 * budget * residual_adjustment, fallback=w_rr)
             bench_ret = float(np.dot(bench_w, ret_next))
 
-            def calc_turnover(key, w_now):
+            def calc_turnover(key, w_now, period_ret, port_ret):
                 curr = pd.Series(w_now, index=permnos)
                 old = prev[key]
-                prev[key] = curr
+                prev[key] = {
+                    "weights": curr,
+                    "returns": pd.Series(period_ret, index=permnos),
+                    "port_ret": port_ret,
+                }
                 if old is None:
                     return np.nan
-                names = old.index.union(curr.index)
-                return 0.5 * np.abs(curr.reindex(names, fill_value=0.0) - old.reindex(names, fill_value=0.0)).sum()
+                old_w = old["weights"]
+                old_r = old["returns"]
+                old_port_ret = old["port_ret"]
+                names = old_w.index.union(curr.index)
+                drift = old_w.reindex(names, fill_value=0.0) * (1.0 + old_r.reindex(names, fill_value=0.0))
+                denom = 1.0 + old_port_ret
+                if denom != 0:
+                    drift = drift / denom
+                return 0.5 * np.abs(curr.reindex(names, fill_value=0.0) - drift).sum()
 
             rec = {
                 "realized_month": dt,
@@ -438,10 +449,10 @@ def rebuild_monthly_portfolios():
                 rec[f"port_ret_{key}"] = float(np.dot(w, ret_next))
                 rec[f"active_ret_{key}"] = rec[f"port_ret_{key}"] - bench_ret
                 rec[f"active_share_{key}"] = 0.5 * np.abs(w - bench_w).sum()
-            rec["turnover_lt"] = calc_turnover("lt", w_lt)
-            rec["turnover_ft"] = calc_turnover("ft", w_ft)
-            rec["turnover_ft_rr"] = calc_turnover("rr", w_rr)
-            rec["turnover_ft_rr_alpha"] = calc_turnover("rra", w_rra)
+            rec["turnover_lt"] = calc_turnover("lt", w_lt, ret_next, rec["port_ret_lt"])
+            rec["turnover_ft"] = calc_turnover("ft", w_ft, ret_next, rec["port_ret_ft"])
+            rec["turnover_ft_rr"] = calc_turnover("rr", w_rr, ret_next, rec["port_ret_ft_rr"])
+            rec["turnover_ft_rr_alpha"] = calc_turnover("rra", w_rra, ret_next, rec["port_ret_ft_rr_alpha"])
             rows.append(rec)
 
     monthly = pd.DataFrame(rows).sort_values(["budget", "realized_month"])
@@ -461,18 +472,26 @@ def load_monthly_portfolios():
 def make_portfolio_tables(summary):
     keep = summary[(summary["budget"].astype(str).isin(["bench"])) | (summary["budget"].astype(str) == "1.0") | (summary["budget"].astype(str) == "1")].copy()
     order = ["benchmark", "LT", "FT", "FT + RR", "FT + RR + Alpha"]
-    keep["strategy"] = pd.Categorical(keep["strategy"], categories=order, ordered=True)
-    keep = keep.sort_values("strategy")
+    label_map = {
+        "benchmark": "Benchmark",
+        "LT": "Static factor allocation",
+        "FT": "Dynamic factor allocation",
+        "FT + RR": "Regime-adjusted dynamic allocation",
+        "FT + RR + Alpha": "Full strategy with residual-return adjustment",
+    }
+    keep["strategy_order"] = pd.Categorical(keep["strategy"], categories=order, ordered=True)
+    keep["strategy_label"] = keep["strategy"].map(label_map)
+    keep = keep.sort_values("strategy_order")
 
     lines = [
         r"\begin{tabular}{lrrrrrrrr}",
         r"\toprule",
-        r"Strategy & Ann. ret. & Ann. vol. & Sharpe & Max DD & TE & IR & Turnover & Active share \\",
+        r"Strategy & Ann. ret. & Ann. vol. & Ret./vol. & Max DD & TE & IR & Turnover & Active share \\",
         r"\midrule",
     ]
     for _, r in keep.iterrows():
         lines.append(
-            f"{r['strategy']} & {pct(r['ann_return'])} & {pct(r['ann_vol'])} & {dec(r['sharpe'])} & "
+            f"{r['strategy_label']} & {pct(r['ann_return'])} & {pct(r['ann_vol'])} & {dec(r['ret_to_vol'])} & "
             f"{pct(r['max_drawdown'])} & {pct(r['tracking_error'])} & {dec(r['information_ratio'])} & "
             f"{pct(r['avg_turnover'])} & {pct(r['avg_active_share'])} \\\\"
         )
@@ -483,22 +502,29 @@ def make_portfolio_tables(summary):
     budget_work = summary[summary["strategy"].astype(str).isin(["LT", "FT + RR + Alpha"])].copy()
     budget_work = budget_work[pd.to_numeric(budget_work["budget"], errors="coerce").notna()].copy()
     budget_work["budget_num"] = pd.to_numeric(budget_work["budget"], errors="coerce")
-    budget_work["strategy_label"] = budget_work["strategy"].replace({"FT + RR + Alpha": "Full"})
-    budget_work["strategy_label"] = pd.Categorical(budget_work["strategy_label"], categories=["LT", "Full"], ordered=True)
+    budget_work["strategy_label"] = budget_work["strategy"].replace({
+        "LT": "Static factor allocation",
+        "FT + RR + Alpha": "Full strategy",
+    })
+    budget_work["strategy_label"] = pd.Categorical(
+        budget_work["strategy_label"],
+        categories=["Static factor allocation", "Full strategy"],
+        ordered=True,
+    )
     budget_work = budget_work.sort_values(["budget_num", "strategy_label"])
     lines = [
         r"\begin{tabular}{llrrrrrr}",
         r"\toprule",
-        r"Budget & Strategy & Ann. ret. & Sharpe & TE & IR & Turnover & Active share \\",
+        r"Budget & Strategy & Ann. ret. & Ret./vol. & TE & IR & Turnover & Active share \\",
         r"\midrule",
-        f"-- & Benchmark & {pct(bench['ann_return'])} & {dec(bench['sharpe'])} &  &  &  &  \\\\",
+        f"-- & Benchmark & {pct(bench['ann_return'])} & {dec(bench['ret_to_vol'])} &  &  &  &  \\\\",
     ]
     last_budget = None
     for _, r in budget_work.iterrows():
         budget_txt = dec(r["budget_num"], 2) if last_budget != r["budget_num"] else ""
         last_budget = r["budget_num"]
         lines.append(
-            f"{budget_txt} & {r['strategy_label']} & {pct(r['ann_return'])} & {dec(r['sharpe'])} & "
+            f"{budget_txt} & {r['strategy_label']} & {pct(r['ann_return'])} & {dec(r['ret_to_vol'])} & "
             f"{pct(r['tracking_error'])} & {dec(r['information_ratio'])} & "
             f"{pct(r['avg_turnover'])} & {pct(r['avg_active_share'])} \\\\"
         )
@@ -535,7 +561,7 @@ def make_incremental_stack_outputs(summary):
             "regime_lift": rr - ft,
             "alpha_lift": full - rr,
             "full_lift": full - bench,
-            "full_sharpe": float(by_strategy.loc[full_label, "sharpe"]),
+            "full_ret_to_vol": float(by_strategy.loc[full_label, "ret_to_vol"]),
             "full_ir": float(by_strategy.loc[full_label, "information_ratio"]),
             "full_te": float(by_strategy.loc[full_label, "tracking_error"]),
         })
@@ -544,7 +570,7 @@ def make_incremental_stack_outputs(summary):
     lines = [
         r"\begin{tabular}{rrrrrrrrrrr}",
         r"\toprule",
-        r"Budget & Bench ret. & LT ret. & Full ret. & LT lift & + Timing & + Regime & + Alpha & Full lift & Full Sharpe & Full IR \\",
+        r"Budget & Bench ret. & Static ret. & Full ret. & Static lift & + Timing & + Regime & + Residual & Full lift & Full ret./vol. & Full IR \\",
         r"\midrule",
     ]
     for _, r in inc.iterrows():
@@ -552,7 +578,7 @@ def make_incremental_stack_outputs(summary):
             f"{dec(r['budget'], 2)} & {pct(r['bench_return'])} & {pct(r['lt_return'])} & "
             f"{pct(r['full_return'])} & {pct(r['lt_lift'])} & {pct(r['timing_lift'])} & "
             f"{pct(r['regime_lift'])} & {pct(r['alpha_lift'])} & {pct(r['full_lift'])} & "
-            f"{dec(r['full_sharpe'])} & {dec(r['full_ir'])} \\\\"
+            f"{dec(r['full_ret_to_vol'])} & {dec(r['full_ir'])} \\\\"
         )
     lines.extend([r"\bottomrule", r"\end{tabular}"])
     (TAB_DIR / "incremental_stack_by_budget.tex").write_text("\n".join(lines) + "\n")
@@ -560,10 +586,10 @@ def make_incremental_stack_outputs(summary):
     fig, ax = plt.subplots(figsize=(7.1, 3.25))
     x = np.arange(len(inc))
     components = [
-        ("lt_lift", "Long-run factors", "#4C566A"),
+        ("lt_lift", "Static factor allocation", "#4C566A"),
         ("timing_lift", "Dynamic timing", "#5E81AC"),
-        ("regime_lift", "Regime rotation", "#A3BE8C"),
-        ("alpha_lift", "Residual alpha", "#BF616A"),
+        ("regime_lift", "Regime adjustment", "#A3BE8C"),
+        ("alpha_lift", "Residual-return adjustment", "#BF616A"),
     ]
     bottom = np.zeros(len(inc))
     for col, label, color in components:
@@ -575,7 +601,7 @@ def make_incremental_stack_outputs(summary):
     ax.set_xticklabels([f"{b:.2f}" for b in inc["budget"]])
     ax.set_xlabel("Active-budget intensity")
     ax.set_ylabel("Annualized return lift vs. benchmark (pp)")
-    ax.set_title("Incremental return contribution by strategy layer")
+    ax.set_title("Incremental return contribution by strategy component")
     ax.legend(frameon=False, ncol=2, loc="upper left")
     savefig(fig, "strategy_stack_incremental_return")
     return inc
@@ -607,7 +633,7 @@ def make_transaction_cost_robustness(monthly, summary):
             net_ret = gross - (c_bps / 10000.0) * turnover
             stats = active_perf_summary(net_ret, bench)
             rec[f"ann_return_{c_bps}bps"] = stats["ann_return"]
-            rec[f"sharpe_{c_bps}bps"] = stats["sharpe"]
+            rec[f"ret_to_vol_{c_bps}bps"] = stats["ret_to_vol"]
             rec[f"tracking_error_{c_bps}bps"] = stats["tracking_error"]
             rec[f"information_ratio_{c_bps}bps"] = stats["information_ratio"]
         rows.append(rec)
@@ -626,7 +652,7 @@ def make_transaction_cost_robustness(monthly, summary):
         s = gross_summary.loc[budget]
         display.loc[idx, "avg_turnover"] = s["avg_turnover"]
         display.loc[idx, "ann_return_0bps"] = s["ann_return"]
-        display.loc[idx, "sharpe_0bps"] = s["sharpe"]
+        display.loc[idx, "ret_to_vol_0bps"] = s["ret_to_vol"]
         display.loc[idx, "tracking_error_0bps"] = s["tracking_error"]
         display.loc[idx, "information_ratio_0bps"] = s["information_ratio"]
         if pd.notna(s["avg_turnover"]) and s["avg_turnover"] > 0:
@@ -635,16 +661,16 @@ def make_transaction_cost_robustness(monthly, summary):
     lines = [
         r"\begin{tabular}{lrrrrrrrrrrr}",
         r"\toprule",
-        r"Budget & Turnover & Break-even bps & Gross ret. & Gross Sharpe & Net ret. 10 bps & Net Sharpe 10 bps & Net ret. 25 bps & Net Sharpe 25 bps & Net ret. 50 bps & Net Sharpe 50 bps & Net IR 50 bps \\",
+        r"Budget & Turnover & Break-even bps & Gross ret. & Gross ret./vol. & Net ret. 10 bps & Net ret./vol. 10 bps & Net ret. 25 bps & Net ret./vol. 25 bps & Net ret. 50 bps & Net ret./vol. 50 bps & Net IR 50 bps \\",
         r"\midrule",
     ]
     for _, r in display.iterrows():
         lines.append(
             f"{dec(r['budget'], 2)} & {pct(r['avg_turnover'])} & {dec(r['break_even_bps'], 1)} & "
-            f"{pct(r['ann_return_0bps'])} & {dec(r['sharpe_0bps'])} & "
-            f"{pct(r['ann_return_10bps'])} & {dec(r['sharpe_10bps'])} & "
-            f"{pct(r['ann_return_25bps'])} & {dec(r['sharpe_25bps'])} & "
-            f"{pct(r['ann_return_50bps'])} & {dec(r['sharpe_50bps'])} & "
+            f"{pct(r['ann_return_0bps'])} & {dec(r['ret_to_vol_0bps'])} & "
+            f"{pct(r['ann_return_10bps'])} & {dec(r['ret_to_vol_10bps'])} & "
+            f"{pct(r['ann_return_25bps'])} & {dec(r['ret_to_vol_25bps'])} & "
+            f"{pct(r['ann_return_50bps'])} & {dec(r['ret_to_vol_50bps'])} & "
             f"{dec(r['information_ratio_50bps'])} \\\\"
         )
     lines.extend([r"\bottomrule", r"\end{tabular}"])
@@ -668,13 +694,13 @@ def make_transaction_cost_robustness(monthly, summary):
     lines = [
         r"\begin{tabular}{lrrrrr}",
         r"\toprule",
-        r"Budget & Gross Sharpe & Net Sharpe 10 bps & Net Sharpe 25 bps & Net Sharpe 50 bps & Net IR 50 bps \\",
+        r"Budget & Gross ret./vol. & Net ret./vol. 10 bps & Net ret./vol. 25 bps & Net ret./vol. 50 bps & Net IR 50 bps \\",
         r"\midrule",
     ]
     for _, r in display.iterrows():
         lines.append(
-            f"{dec(r['budget'], 2)} & {dec(r['sharpe_0bps'])} & {dec(r['sharpe_10bps'])} & "
-            f"{dec(r['sharpe_25bps'])} & {dec(r['sharpe_50bps'])} & "
+            f"{dec(r['budget'], 2)} & {dec(r['ret_to_vol_0bps'])} & {dec(r['ret_to_vol_10bps'])} & "
+            f"{dec(r['ret_to_vol_25bps'])} & {dec(r['ret_to_vol_50bps'])} & "
             f"{dec(r['information_ratio_50bps'])} \\\\"
         )
     lines.extend([r"\bottomrule", r"\end{tabular}"])
@@ -712,7 +738,7 @@ def make_factor_timing_figures():
         vals = pd.to_numeric(oos[f"long_w_{f}"], errors="coerce").dropna()
         summary_rows.append((f"{label} weight", pct(vals.mean()), pct(vals.std(ddof=1)), pct(vals.min()), pct(vals.max())))
     vals = pd.to_numeric(lam["best_lambda_long_lr"], errors="coerce").dropna()
-    summary_rows.append((r"Selected \(\lambda_t\)", sci(vals.mean()), sci(vals.std(ddof=1)), sci(vals.min()), sci(vals.max())))
+    summary_rows.append((r"Selected \(\lambda_t^*\)", sci(vals.mean()), sci(vals.std(ddof=1)), sci(vals.min()), sci(vals.max())))
     lines = [
         r"\begin{tabular}{lrrrr}",
         r"\toprule",
@@ -996,7 +1022,7 @@ def make_alpha_outputs():
     lines = [
         r"\begin{tabular}{lr}",
         r"\toprule",
-        r"Predicted-alpha portfolio & Mean realized standardized residual return \\",
+        r"Predicted residual-return portfolio & Mean realized standardized residual return \\",
         r"\midrule",
     ]
     for label in ["Q1", "Q2", "Q3", "Q4", "Q5"]:
@@ -1013,7 +1039,7 @@ def make_alpha_outputs():
     ax1.plot(ic["realized_month"], ic["pearson_ic"].cumsum(), label="Pearson IC", lw=1.4)
     ax1.plot(ic["realized_month"], ic["spearman_ic"].cumsum(), label="Spearman IC", lw=1.4)
     ax1.axhline(0, color="black", lw=0.8)
-    ax1.set_title("Residual-alpha forecast diagnostics")
+    ax1.set_title("Residual-return forecast diagnostics")
     ax1.set_ylabel("Cumulative IC")
     ax1.legend(frameon=False, ncol=2)
     ax2.plot(ic["realized_month"], wealth_curve(ic["top_bottom_resid_spread"]), color="black", lw=1.4)
@@ -1041,36 +1067,36 @@ def make_portfolio_figures(monthly, summary):
 
     fig, ax = plt.subplots(figsize=(7.1, 3.05))
     for col, label in [
-        ("active_ret_lt", "LT"),
-        ("active_ret_ft", "FT"),
-        ("active_ret_ft_rr", "FT + RR"),
-        ("active_ret_ft_rr_alpha", "FT + RR + Alpha"),
+        ("active_ret_lt", "Static factor allocation"),
+        ("active_ret_ft", "Dynamic factor allocation"),
+        ("active_ret_ft_rr", "Regime-adjusted dynamic allocation"),
+        ("active_ret_ft_rr_alpha", "Full strategy"),
     ]:
         ax.plot(sub["realized_month"], wealth_curve(sub[col]), label=label, lw=1.4)
     ax.axhline(1.0, color="black", lw=0.8, ls="--")
-    ax.set_title("Cumulative active wealth, active budget 1.00")
-    ax.set_ylabel("Cumulative active wealth")
+    ax.set_title("Cumulative active return relative to S&P 500 benchmark, active budget 1.00")
+    ax.set_ylabel("Cumulative active return wealth")
     ax.legend(frameon=False, ncol=2)
     savefig(fig, "portfolio_cumulative_active_wealth")
 
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(7.1, 4.15), sharex=True)
-    ax1.plot(sub["realized_month"], rolling_sharpe(sub["bench_ret"]), label="Benchmark", lw=1.3)
-    ax1.plot(sub["realized_month"], rolling_sharpe(sub["port_ret_ft_rr_alpha"]), label="FT + RR + Alpha", lw=1.3)
+    ax1.plot(sub["realized_month"], rolling_return_to_volatility(sub["bench_ret"]), label="Benchmark", lw=1.3)
+    ax1.plot(sub["realized_month"], rolling_return_to_volatility(sub["port_ret_ft_rr_alpha"]), label="Full strategy", lw=1.3)
     ax1.axhline(0, color="black", lw=0.8)
-    ax1.set_title("Five-year rolling risk-adjusted performance")
-    ax1.set_ylabel("Rolling Sharpe")
+    ax1.set_title("Five-year rolling return-to-volatility and active information ratio")
+    ax1.set_ylabel("Rolling return-to-volatility")
     ax1.legend(frameon=False)
     ax2.plot(sub["realized_month"], rolling_ir(sub["active_ret_ft_rr_alpha"]), color="black", lw=1.3)
     ax2.axhline(0, color="black", lw=0.8)
     ax2.set_ylabel("Rolling active IR")
     ax2.set_xlabel("Realized month")
-    savefig(fig, "rolling_sharpe_ir")
+    savefig(fig, "rolling_ret_to_vol_ir")
 
     fig, ax1 = plt.subplots(figsize=(7.1, 3.15))
     full = summary[summary["strategy"] == "FT + RR + Alpha"].copy()
     full["budget_num"] = pd.to_numeric(full["budget"], errors="coerce")
     full = full.dropna(subset=["budget_num"]).sort_values("budget_num")
-    ax1.plot(full["budget_num"], full["sharpe"], marker="o", label="Sharpe", lw=1.4)
+    ax1.plot(full["budget_num"], full["ret_to_vol"], marker="o", label="Ret./vol.", lw=1.4)
     ax1.plot(full["budget_num"], full["information_ratio"], marker="s", label="Information ratio", lw=1.4)
     ax1.set_xlabel("Active budget")
     ax1.set_ylabel("Ratio")
@@ -1080,7 +1106,7 @@ def make_portfolio_figures(monthly, summary):
     lines, labels = ax1.get_legend_handles_labels()
     lines2, labels2 = ax2.get_legend_handles_labels()
     ax1.legend(lines + lines2, labels + labels2, frameon=False, loc="upper left")
-    ax1.set_title("Performance and active-risk tradeoff")
+    ax1.set_title("Performance and tracking-error tradeoff")
     savefig(fig, "budget_tradeoff")
 
 
@@ -1104,23 +1130,23 @@ def make_active_return_inference_table(monthly, lag=3):
     """Newey-West inference for realized monthly active-return increments."""
     sub = monthly[monthly["budget"].round(2) == 1.00].sort_values("realized_month").copy()
     tests = [
-        ("LT minus benchmark", sub["active_ret_lt"]),
-        ("FT minus LT", sub["port_ret_ft"] - sub["port_ret_lt"]),
-        ("RR minus FT", sub["port_ret_ft_rr"] - sub["port_ret_ft"]),
-        ("Full minus RR", sub["port_ret_ft_rr_alpha"] - sub["port_ret_ft_rr"]),
-        ("Full minus benchmark", sub["active_ret_ft_rr_alpha"]),
+        ("Static factor allocation minus benchmark", sub["active_ret_lt"]),
+        ("Dynamic factor allocation minus static", sub["port_ret_ft"] - sub["port_ret_lt"]),
+        ("Regime adjustment minus dynamic", sub["port_ret_ft_rr"] - sub["port_ret_ft"]),
+        ("Residual-return adjustment minus regime-adjusted", sub["port_ret_ft_rr_alpha"] - sub["port_ret_ft_rr"]),
+        ("Full strategy minus benchmark", sub["active_ret_ft_rr_alpha"]),
     ]
     lines = [
-        r"\begin{tabular}{lrrrr}",
+        r"\begin{tabular}{lrrr}",
         r"\toprule",
-        r"Return spread & Mean monthly (\%) & Annualized mean (\%) & NW \(t\)-stat. & Positive months (\%) \\",
+        r"Return spread & Mean monthly (\%) & Annualized mean (\%) & NW \(t\)-stat. \\",
         r"\midrule",
     ]
     for label, series in tests:
         x = pd.Series(series, dtype=float).dropna()
         lines.append(
             f"{label} & {pct(x.mean())} & {pct(12.0 * x.mean())} & "
-            f"{dec(newey_west_tstat(x, lag=lag))} & {pct((x > 0).mean())} \\\\"
+            f"{dec(newey_west_tstat(x, lag=lag))} \\\\"
         )
     lines.extend([r"\bottomrule", r"\end{tabular}"])
     (TAB_DIR / "active_return_inference.tex").write_text("\n".join(lines) + "\n")

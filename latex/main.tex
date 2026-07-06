@@ -18,6 +18,7 @@
 \usepackage{float}
 \usepackage[section]{placeins}
 \usepackage{caption}
+\usepackage{pdflscape}
 
 \setcounter{tocdepth}{2}
 \emergencystretch=2em
@@ -47,10 +48,9 @@
 \def\spacingset#1{\renewcommand{\baselinestretch}%
 {#1}\small\normalsize} \spacingset{1}
 
-\newcommand{\thesistitle}{Dynamic Factor Timing, Regime Detection, and Machine-Learning Alpha Prediction for S\&P 500 Index Enhancement: An Out-of-Sample Study}
-\newcommand{\thesisdisplaytitle}{Dynamic Factor Timing, Regime Detection,\\
-and Machine-Learning Alpha Prediction for\\
-S\&P 500 Index Enhancement: An Out-of-Sample Study}
+\newcommand{\thesistitle}{Index Enhancement with Dynamic Factors and Residual Alpha}
+\newcommand{\thesisdisplaytitle}{Index Enhancement with Dynamic Factors\\
+and Residual Alpha}
 \newcommand{\theauthor}{Yilin Zhou}
 \newcommand{\studentid}{14807009}
 \newcommand{\programme}{Econometrics and Data Science}
@@ -104,17 +104,10 @@ S\&P 500 Index Enhancement: An Out-of-Sample Study}
 \pagenumbering{arabic}
 
 \begin{abstract}
-\noindent
-
-This thesis develops an out-of-sample S\&P 500 index-enhancement framework that combines dynamic factor timing, regime-aware allocation, and stock-level residual alpha prediction. Unlike standalone long-short factor strategies or unconstrained stock-selection models, the proposed approach is explicitly benchmark-relative: each portfolio starts from the market-capitalization-weighted S\&P 500 benchmark and introduces only controlled active tilts subject to long-only and active-budget constraints.
-
-The empirical design is organized in four layers. First, value, profitability, conservative investment, and momentum factor sleeves are constructed within the S\&P 500 universe, and a shrinkage-stabilized long-run factor allocation is estimated as the baseline active exposure. Second, a dynamic factor-timing model uses lagged factor performance, factor volatility, and macro-financial predictors to adjust factor weights out of sample while remaining anchored to the long-run allocation. Third, a supervised bear-market probability is estimated and used as a mild regime-aware adjustment rather than as an aggressive market-timing signal. In stressed regimes, the strategy tilts away from value and momentum and toward profitability and conservative investment. Finally, a stock-level machine-learning overlay predicts factor-adjusted residual returns, allowing the portfolio to incorporate idiosyncratic alpha signals without duplicating the systematic factor exposures embedded in the base strategy.
-
-The empirical results indicate that each layer contributes incrementally to benchmark-relative performance. Dynamic factor timing improves the allocation of active factor exposures, regime-aware adjustment strengthens downside robustness, and the residual alpha overlay adds stock-selection value after controlling for market and factor risks. Across active-budget specifications, the full strategy improves reported risk-adjusted performance statistics and information ratios relative to the S\&P 500 benchmark while maintaining controlled tracking error, turnover, and active share. The evidence suggests that factor timing, regime conditioning, and residual alpha prediction can be integrated into a coherent index-enhancement framework that preserves benchmark exposure while improving active performance.
-At \(B=1.00\), the benchmark earns 9.25\% annually while the full strategy earns 12.78\%, with tracking error of 3.40\% and an information ratio of 0.927; moderate budgets such as \(B=0.40\) and \(B=0.50\) deliver the highest information ratios with lower tracking error and active share.
+This thesis studies whether a long-only S\&P 500 index-enhancement strategy can improve benchmark-relative performance under active-budget constraints. The empirical design combines established factor characteristics, time-varying factor allocation, regime information, and stock-level residual-return prediction. Each monthly portfolio starts from market-capitalization benchmark weights and introduces benchmark-relative active positions based on value, profitability, investment, and momentum characteristics. Dynamic factor weights are estimated with shrinkage toward a static allocation, bear-market probabilities are used only to adjust weights across factor portfolios, and XGBoost forecasts are applied to factor-adjusted residual returns rather than raw stock returns. The results show that the static factor allocation explains most of the performance improvement, while dynamic allocation, regime-adjusted weights, and residual-return forecasts add smaller contributions. At the full active budget, annualized return increases from 9.25\% for the benchmark to 12.78\% for the full strategy, with tracking error of 3.40\% and an information ratio of 0.927. The findings support benchmark-relative index enhancement in this sample, but should be interpreted as an out-of-sample implementation of existing factor, active-management, regime, and machine-learning methods rather than as a new asset-pricing model.
 \end{abstract}
 
-\noindent\textbf{Keywords:} index enhancement; factor timing; regime detection; residual alpha; machine learning; S\&P 500; active management; information ratio.
+\noindent\textbf{Keywords:} index enhancement; factor timing; regime information; residual alpha; machine learning; S\&P 500; active management; information ratio.
 
 \newpage
 \tableofcontents
@@ -125,1764 +118,222 @@ At \(B=1.00\), the benchmark earns 9.25\% annually while the full strategy earns
 \section{Introduction}
 \label{sec:intro}
 
-Passive equity indexing has become a central allocation tool for institutional and individual investors, with the S\&P 500 serving as one of the most widely followed benchmarks for U.S. large-cap equity exposure. Index enhancement asks whether a manager can improve this benchmark without abandoning its core market exposure. The relevant object is therefore not an unconstrained long-short anomaly portfolio, but a long-only portfolio that begins from S\&P 500 market-capitalization weights and spends a limited active budget on controlled benchmark-relative tilts.
+Passive strategies and exchange-traded funds (ETFs) tracking broad equity indices have become central instruments for U.S. equity exposure. At the same time, active-management research emphasizes that persistent benchmark outperformance is difficult after costs \citep{sharpe1991,fama2010}. This motivates an index-enhancement setting in which the portfolio remains close to the S\&P 500 while attempting to improve benchmark-relative performance.
 
-The empirical analysis is organized around four research questions. First, can characteristic-based factor sleeves improve a capitalization-weighted S\&P 500 benchmark under long-only implementation? Second, does dynamic factor timing add value when timing signals are shrunk toward a long-run factor allocation? Third, does a supervised bear probability improve downside robustness when it is used only to rotate factor composition? Fourth, can residual machine-learning alpha add stock-selection value after market and factor exposures are removed?
+This thesis asks whether a long-only S\&P 500 index-enhancement strategy can improve benchmark-relative performance by combining characteristic-based factor allocation, time-varying factor weights, regime information, and residual stock-level predictions. The portfolio starts from S\&P 500 market-capitalization weights and allows controlled deviations from those weights under active-budget constraints. Because the problem is benchmark-relative, evaluation emphasizes active return, tracking error, information ratio, and active share rather than total return alone \citep{treynor1973,grinold1989,roll1992,cremerspetajisto2009}.
 
-The skeptical reading of such a strategy is straightforward. Factor premia may be data-mined; factor timing may be unstable out of sample; regime detection may become disguised market timing; machine-learning alpha may duplicate factor exposure or overfit; and gross anomaly returns may disappear after turnover and transaction costs. The design of this thesis is a response to these concerns. It uses established characteristic sleeves rather than newly mined anomalies, shrinks timing signals toward a long-run allocation, validates timing choices out of sample, uses regime probability only for mild factor rotation, predicts factor-adjusted residual returns rather than raw returns, constrains the alpha overlay to be same-side and zero-sum, and evaluates the final portfolios through tracking error, information ratio, turnover, active share, drawdown, break-even costs, and cost-adjusted performance.
+The empirical design has three components. First, benchmark-relative factor portfolios are constructed from earnings yield, gross profitability, conservative investment, and momentum, characteristics drawn from the empirical factor literature on value, profitability, investment, and momentum \citep{fama1993common,carhart1997persistence,novymarx2013,fama2015five,hou2015digesting}. Second, factor weights are allowed to vary over time, but with shrinkage toward a static allocation because out-of-sample return prediction and portfolio optimization are sensitive to estimation error \citep{goyalwelch2008,campbell2008predicting,demiguel2009optimal,moreira2017volatilitymanaged}. A supervised bear-market probability is used only to adjust weights across factor portfolios, following evidence that asset allocation may depend on market states \citep{hamilton1989new,ang2002international,guidolin2007asset}. Third, stock-level residual returns are predicted using XGBoost after removing benchmark and factor components, following machine-learning return-prediction research \citep{gu2020empirical,chen2016xgboost}.
 
-The benchmark-relative nature of the problem distinguishes index enhancement from unconstrained alpha generation. In a standard mean-variance framework, the portfolio choice problem is often formulated in absolute return space \citep{markowitz1952}. In active management, however, performance is evaluated relative to a benchmark, and risk is naturally measured through active risk, tracking error, information ratio, turnover, and active share \citep{treynor1973, grinold1989, grinoldkahn2000, roll1992, jorion2003, cremerspetajisto2009}. These measures are especially important for index enhancement, where the investor wants to improve the benchmark rather than abandon it. In this thesis, every final portfolio is therefore constructed from S\&P 500 benchmark weights, and active positions enter only as benchmark-relative tilts subject to long-only normalization and explicit active-budget controls.
+The strategy is deliberately benchmark-relative. Active positions are introduced through characteristic-sorted benchmark-relative factor portfolios. For each characteristic, I overweight high-characteristic stocks and underweight low-characteristic stocks relative to benchmark weights. The four characteristics are earnings yield, gross profitability, conservative investment, and momentum. They are not proposed here as new anomalies; they are used to create active positions around the S\&P 500 benchmark.
 
-The first building block of the strategy is factor investing. A large asset-pricing literature documents that stock returns are related to valuation, momentum, profitability, and investment characteristics. Early value studies show that earnings yield and book-to-market ratios are associated with average returns \citep{basu1977, rosenberg1985, fama1992crosssection, lakonishok1994}. The three-factor model of \citet{fama1993common} formalizes market, size, and value factors, while \citet{carhart1997persistence} adds momentum, building on the momentum evidence of \citet{jegadeesh1993returns}. More recent work shows that profitability and investment are also important predictors of expected returns \citep{titman2004capital, fama2006profitability, cooper2008assetgrowth, novymarx2013, fama2015five, hou2015digesting}. This thesis uses four S\&P 500 factor sleeves that correspond to economically interpretable and widely studied characteristics: value, profitability, conservative investment, and momentum.
+Several concerns motivate the empirical design. Factor premia may weaken out of sample, return prediction is unstable, machine-learning models may overfit, and turnover can erode gross returns. The implementation therefore uses out-of-sample estimation, shrinkage toward a static factor allocation, a bear-probability model that changes factor composition rather than equity exposure, residual-return targets rather than raw return targets, and transaction-cost robustness checks \citep{balduzzilynch1999,novymarxvelikov2016}. Performance is evaluated with active return, tracking error, information ratio, active share, turnover, drawdown, and the return-to-volatility statistic.
 
-A central empirical challenge is that factor premia are not constant. Expected returns vary over time, and predictive variables can have economically meaningful but unstable forecasting power \citep{cochrane2011discount, campbell2008predicting, rapach2010outofsample}. Factor returns themselves may also be conditionally predictable, particularly when conditioning information includes recent factor performance, volatility, and macro-financial state variables \citep{henkel2011timevarying, haddad2020factor}. Related work on volatility-managed portfolios shows that scaling risk exposures using volatility information can improve performance for some factors \citep{moreira2017volatilitymanaged}. Momentum, in particular, is known to exhibit crash risk and state dependence \citep{cooper2004marketstates, daniel2016momentum}. These findings motivate a dynamic factor-allocation approach, but they also warn against unstable and overfit timing rules. For this reason, the timing model in this thesis is anchored to a long-run factor allocation and regularized through a shrinkage objective.
+The contribution is empirical rather than theoretical. The thesis does not propose a new factor, regime model, or machine-learning method. It studies whether established predictors and allocation tools improve realized S\&P 500 benchmark-relative performance when implemented under the same long-only benchmark, active-budget constraint, and portfolio evaluation.
 
-The dynamic factor-timing component is estimated in an expanding-window out-of-sample framework. For each test month, the model uses a rolling training and validation design before evaluating the selected specification in the following month. Factor timing is based on interactions between factor returns and predictive variables, including lagged factor returns, lagged factor volatility, real yields, yield-curve slope, yield changes, credit spreads, and recent market excess returns. The timing weights are obtained by solving a shrinkage objective that penalizes deviations from the long-run factor allocation. This design reflects the idea that long-run factor premia provide a useful prior, while short-run signals may improve allocations when they are sufficiently supported by the data. The final factor-timing weights are clipped to be nonnegative and normalized, preserving the long-only orientation of the index-enhancement strategy.
+The main findings are practical. At the full active budget, the benchmark earns 9.25\% annually and the full strategy earns 12.78\%. The static factor allocation provides most of the return lift. Dynamic factor allocation, regime-adjusted weights, and residual-return forecasts add modest incremental improvements. The full strategy has tracking error of 3.40\%, information ratio of 0.927, average monthly turnover of 15.35\%, and average active share of 40.93\%. Moderate active budgets have lower tracking error and active share, while delivering slightly higher information ratios, which is relevant for an index-enhancement mandate.
 
-The second component is regime detection. Financial markets exhibit periods of expansion, contraction, stress, and recovery, and regime-switching methods have long been used to model such state dependence \citep{hamilton1989new, maheu2000bullbear}. Bull- and bear-market classifications are also common in empirical studies of equity market cycles \citep{pagan2003bullbear}. In asset allocation, regime shifts can affect both expected returns and the covariance structure of risky assets \citep{ang2002international, guidolin2007asset}. This thesis constructs a supervised bear-market probability using complementary stress labels based on market returns, realized volatility, downside volatility, drawdown, VIX, credit spreads, and term spreads. The supervised target is the next-month bear label, and the model is estimated with elastic-net logistic regression using expanding-window training and time-series cross-validation \citep{zou2005elasticnet, friedman2010regularization}.
-
-Importantly, the regime model is not used to make large market-timing bets. The estimated bear probability only induces a mild adjustment to factor-timing weights. When the bear probability is high, the strategy reduces value and momentum exposure and increases profitability and conservative investment exposure; when the bear probability is low, it tilts in the opposite direction. A neutral band around the middle of the probability range prevents unnecessary trading when the regime signal is weak. This design is consistent with the objective of benchmark-relative enhancement: regime information is used to improve robustness and factor composition, not to exit the benchmark or create a defensive market-timing strategy.
-
-The third component is stock-level residual alpha prediction. A growing literature applies machine learning to cross-sectional return prediction and asset pricing, showing that nonlinear models and high-dimensional predictors can capture interactions that are difficult to model with traditional linear specifications \citep{gu2020empirical, freyberger2020dissecting, kelly2019characteristics, kozak2020shrinking}. However, for an index-enhancement strategy that already contains explicit factor tilts, predicting raw stock returns may duplicate factor exposures and blur the distinction between systematic factor allocation and idiosyncratic stock selection. This thesis therefore predicts factor-adjusted residual returns. For each stock, rolling regressions estimate exposures to the market and to the four constructed factor sleeves. The target for the alpha model is the next-month return net of the predicted contribution from these factor exposures, winsorized and standardized within each month.
-
-This residual approach is related to evidence that residual or style-adjusted momentum can contain information beyond standard momentum exposure \citep{blitz2011residual}. It is also consistent with the broader view that characteristics and factor loadings should be distinguished when explaining expected returns \citep{brennan1998alternative}. The stock-level model uses an XGBoost regressor \citep{chen2016xgboost}, trained in a rolling out-of-sample framework, with predictors including valuation, profitability, investment, momentum, size, factor betas, historical residual features, residual volatility, and analyst forecast variables. Analyst information is included because analyst recommendations and forecast revisions have been shown to contain return-relevant information \citep{womack1996recommendations, jegadeesh2004analysts}. The overlay is deliberately constrained: it is same-side, zero-sum, and L1-normalized. It strengthens existing active overweights when predicted residual alpha is high and strengthens existing underweights when predicted residual alpha is low, instead of creating an independent long-short stock-selection portfolio.
-
-The empirical analysis is designed to reduce look-ahead bias and data-mining concerns. The literature on return predictability and anomalies emphasizes the importance of out-of-sample testing, multiple-testing discipline, and robustness after publication or replication \citep{lo1990datasnooping, harvey2016crosssection, mclean2016academic, hou2020replicating}. This thesis follows an out-of-sample architecture at each layer: dynamic factor timing is estimated using train-validation-test windows; the regime model predicts next-month bear states using only information available at the prediction date; and the residual alpha model is trained in rolling windows and evaluated one month ahead. The final backtest combines the components into benchmark-relative long-only portfolios over 326 out-of-sample months.
-
-The results show that each layer contributes incrementally. The S\&P 500 benchmark earns an annualized return of approximately 9.25\%, with annualized volatility of 14.99\%, a reported Sharpe statistic of 0.668, and a maximum drawdown of -50.30\%. At an active budget of 1.0, the long-run factor allocation raises annualized return to approximately 12.46\% and the reported Sharpe statistic to 0.878. Dynamic factor timing increases annualized return to approximately 12.54\% and the reported Sharpe statistic to 0.879. Adding regime-aware adjustment raises annualized return to approximately 12.69\%, increases the reported Sharpe statistic to 0.893, and reduces the maximum drawdown to approximately -42.58\%. The full model, which adds the stock-level residual alpha overlay, achieves an annualized return of approximately 12.78\%, annualized volatility of 14.69\%, a reported Sharpe statistic of 0.896, tracking error of 3.40\%, information ratio of 0.927, average turnover of 15.35\%, and average active share of 40.93\%. At a lower active budget of 0.5, the full model earns approximately 11.76\% annually, with a reported Sharpe statistic of 0.837, tracking error of 2.29\%, information ratio of 0.973, and average active share of 28.07\%. These results suggest that moderate active budgets may offer especially attractive benchmark-relative efficiency.
-
-This thesis contributes to the literature in five ways. First, it studies factor investing in a realistic S\&P 500 index-enhancement setting rather than in an unconstrained long-short setting. Second, it combines long-run factor allocation with out-of-sample dynamic factor timing, using shrinkage to reduce estimation instability. Third, it introduces a supervised bear-probability model as a mild factor-allocation adjustment rather than as an aggressive market-timing device. Fourth, it separates systematic factor allocation from idiosyncratic stock selection by training the alpha model on factor-adjusted residual returns. Fifth, it evaluates performance using metrics that are directly relevant for benchmark-relative active management, including tracking error, information ratio, turnover, active share, drawdown, and the reported Sharpe statistic.
-
-\begin{table}[H]
-    \centering
-    \small
-    \caption{Skeptical-reader concerns and design responses}
-    \label{tab:skeptical-reader}
-    \resizebox{\linewidth}{!}{%
-    \begin{tabular}{p{0.18\linewidth}p{0.22\linewidth}p{0.31\linewidth}p{0.20\linewidth}}
-        \toprule
-        Skeptical concern & Literature motivation & Design response in this thesis & Empirical evidence \\
-        \midrule
-        Factor zoo / data mining & Many published anomalies weaken out of sample. & Use established value, profitability, investment, and momentum sleeves inside the S\&P 500. & Long-run sleeve portfolio improves benchmark performance. \\
-        Out-of-sample timing instability & Return predictors are noisy and often unstable. & Shrink timing weights toward a long-run prior and select shrinkage by validation. & Timing adds modest incremental return and survives portfolio implementation. \\
-        Regime models as market timing & State models can become aggressive equity/cash switches. & Use \(p_t\) only through \(\mathcal{R}(\cdot)\) to rotate factor composition. & High \(p_t\) months tilt toward quality/defensive factors without exiting equities. \\
-        ML alpha duplicating factor premia & Raw-return forecasts can rediscover factor exposure. & Predict residual returns after benchmark and factor-sleeve adjustment. & Predicted-alpha quintiles are monotonic in realized residual returns. \\
-        Transaction costs and turnover & Gross anomaly returns may not survive trading frictions. & Report turnover, active share, break-even costs, and net performance. & Cost-adjusted information ratios remain positive across budgets. \\
-        \bottomrule
-    \end{tabular}}
-\end{table}
-
-The remainder of the thesis is organized as follows. Section~\ref{sec:lit-review} reviews the related literature. Section~\ref{sec:theoretical-framework} presents the theoretical framework. Section~\ref{sec:methodology} describes the methodology, including data construction, factor timing, regime detection, residual alpha prediction, and portfolio evaluation. Section~\ref{sec:results} reports the out-of-sample empirical results. Section~\ref{sec:robustness} presents robustness analysis, including transaction-cost sensitivity. Section~\ref{sec:discussion} discusses interpretation and limitations. Section~\ref{sec:conclusion} concludes.
+The remainder of the thesis is organized as follows. Section~\ref{sec:lit-review} links the empirical design to the academic literature. Section~\ref{sec:model-methodology} describes the portfolio construction and evaluation. Section~\ref{sec:results} presents the out-of-sample results. Section~\ref{sec:robustness} evaluates transaction costs. Sections~\ref{sec:discussion} and~\ref{sec:conclusion} discuss interpretation, limitations, and conclusions.
 
 %-------------------------------------------------------------------------------
-\section{Literature Review}
+\section{Literature and Methodological Motivation}
 \label{sec:lit-review}
 
-This thesis contributes to five related literatures: benchmark-relative active management, equity factor investing, factor timing, regime-dependent allocation, and machine-learning-based return prediction. The central distinction from much of the empirical asset-pricing literature is that the strategy studied here is not a standalone long-short factor portfolio or an unconstrained stock-selection strategy. It is an index-enhancement framework: the portfolio starts from the market-capitalization-weighted S\&P 500 benchmark and introduces controlled active tilts designed to improve benchmark-relative performance while preserving broad index exposure.
+\subsection{Benchmark-Relative Active Management}
 
-\subsection{Benchmark-Relative Active Management and Index Enhancement}
+Mean-variance analysis provides the classical portfolio-choice benchmark \citep{markowitz1952}. In benchmarked portfolio management, however, the relevant object is performance relative to a benchmark. \citet{treynor1973} and \citet{grinold1989} motivate combining passive benchmark exposure with active views, while \citet{grinoldkahn2000} emphasize information ratio as a measure of active skill. \citet{roll1992} and \citet{jorion2003} show that tracking-error constraints materially affect portfolio choice. \citet{clarke2002constraints} explain that portfolio constraints weaken the transfer from forecasts to implemented active positions, and \citet{cremerspetajisto2009} introduce active share as a holdings-based measure of benchmark deviation. This literature motivates evaluating active return, tracking error, information ratio, turnover, and active share rather than only total return.
 
-Modern portfolio theory begins with the mean-variance framework of \citet{markowitz1952}, in which investors trade off expected return against total portfolio risk. In delegated and benchmarked portfolio management, however, the practical objective is often not absolute return maximization, but improvement relative to a benchmark. \citet{treynor1973} provide an early framework for combining passive market exposure with active security analysis, showing how security-specific views can be incorporated into portfolio choice. This perspective is closely related to the index-enhancement problem studied in this thesis, where active views are implemented as deviations from a benchmark rather than as an unconstrained portfolio.
+A related motivation for index enhancement comes from the mutual-fund performance literature. \citet{jensen1968} introduced Jensen's alpha and provided early evidence on the difficulty of generating abnormal performance. \citet{sharpe1991} gives the accounting argument that, before costs, active investors collectively hold the market portfolio, while after costs the average active dollar underperforms the average passive dollar. Consistent with this logic, \citet{fama2010} find that few actively managed U.S. equity funds generate benchmark-adjusted expected returns sufficient to cover costs. This motivates evaluating active return together with tracking error, turnover, active share, and transaction costs.
 
-The active-management literature further emphasizes that benchmark-relative performance should be evaluated using active risk, tracking error, information ratio, and the size of deviations from the benchmark. \citet{roll1992} shows that minimizing or targeting tracking error can produce portfolios that are not necessarily efficient in total-risk terms, while \citet{jorion2003} studies active portfolio optimization under tracking-error constraints and highlights the tension between active return objectives and overall portfolio efficiency. \citet{grinold1989} and \citet{grinoldkahn2000} formalize the information ratio as a central measure of active management skill, linking expected active returns, active risk, and breadth. \citet{clarke2002constraints} show that portfolio constraints affect how efficiently signals are transferred into implemented active portfolios. \citet{cremerspetajisto2009} introduce active share as a holdings-based measure of how much a portfolio differs from its benchmark.
+The benchmark-relative setting also changes how forecast quality is evaluated. A signal can be statistically informative and still have limited value if constraints prevent the portfolio from taking the implied positions. The empirical evaluation therefore reports tracking error and information ratio for realized active returns, and active share and turnover for implemented holdings.
 
-These studies motivate the empirical evaluation used in this thesis. The strategy does not seek to replace the S\&P 500 exposure with a long-short alpha portfolio. Instead, it asks whether systematic factor tilts, regime-aware factor adjustments, and residual stock-level alpha forecasts can be combined with S\&P 500 benchmark weights to improve risk-adjusted and benchmark-relative performance under controlled active budgets. For this reason, the relevant performance measures include tracking error, information ratio, active share, turnover, drawdown, volatility, and the reported Sharpe statistic.
+\subsection{Factor Portfolios}
 
-\subsection{Equity Factor Premia and Characteristic-Based Factor Construction}
+The factor portfolios used here are based on established return predictors. Value is motivated by evidence on earnings yield, book-to-market ratios, and the Fama-French value factor \citep{basu1977, rosenberg1985, fama1992crosssection, fama1993common}. Momentum follows the return-continuation evidence of \citet{jegadeesh1993returns} and its use in \citet{carhart1997persistence}. Profitability and investment are motivated by evidence on gross profitability, asset growth, and the Fama-French five-factor and q-factor models \citep{titman2004capital, cooper2008assetgrowth, novymarx2013, fama2015five, hou2015digesting}. I use these characteristics to construct benchmark-relative active factor portfolios inside the S\&P 500, not to claim discovery of new factors.
 
-A large empirical asset-pricing literature documents persistent cross-sectional return patterns associated with firm characteristics. Value is among the earliest and most influential examples. \citet{basu1977} studies the relation between price-earnings ratios and stock performance, while \citet{rosenberg1985} provide early evidence on the book-to-market effect. \citet{fama1992crosssection} document that size and book-to-market equity help explain the cross-section of average stock returns, and \citet{fama1993common} formalize these patterns in a three-factor model containing market, size, and value factors. These studies motivate the value sleeve in this thesis, which uses earnings yield when available and book-to-market as a fallback signal.
+The construction in this thesis differs from canonical long-short factor portfolios used in asset-pricing tests. The high- and low-characteristic groups are formed inside the S\&P 500 and converted into zero-investment stock-level active-weight vectors around market-capitalization benchmark weights. This motivates treating the factor portfolios as implementable active tilts, not as standalone traded assets.
 
-Momentum represents another major anomaly. \citet{jegadeesh1993returns} show that buying recent winners and selling recent losers generates significant intermediate-horizon profits, and \citet{carhart1997persistence} incorporates momentum into a four-factor model of mutual fund performance. However, momentum is also known to be state-dependent and exposed to crash risk. \citet{cooper2004marketstates} show that momentum profits depend on prior market states, while \citet{barroso2015momentum} and \citet{daniel2016momentum} document the importance of momentum crash risk and risk management. These findings are directly relevant to the regime-aware adjustment in this thesis, which reduces momentum exposure when bear-market probability is high.
+\subsection{Return Predictability and Factor Timing}
 
-Profitability and investment are also central to modern factor models. \citet{titman2004capital} show that firms with large increases in capital investment tend to earn lower subsequent abnormal returns, while \citet{cooper2008assetgrowth} document a negative relation between asset growth and future stock returns. \citet{novymarx2013} shows that gross profitability has strong power in predicting the cross-section of average returns, including among large and liquid stocks. \citet{fama2006profitability} and \citet{fama2015five} incorporate profitability and investment into the Fama-French factor framework, while \citet{hou2015digesting} develop an investment-based q-factor model. \citet{asness2019quality} interpret profitability and related balance-sheet discipline as quality dimensions. These studies motivate the profitability and conservative-investment sleeves used in this thesis.
+Return predictability is empirically fragile. \citet{goyalwelch2008} and \citet{goyalwelchzafirov2024} show that many predictors perform poorly out of sample, while \citet{campbell2008predicting} and \citet{rapach2010outofsample} show that predictability can be useful when forecasts are economically constrained or combined. \citet{demiguel2009optimal} highlight estimation error in portfolio optimization. Factor-timing evidence in \citet{moreira2017volatilitymanaged}, \citet{haddad2020factor}, \citet{northerntrust2025dft}, and \citet{lehnherr2025optimal} motivates time-varying factor weights, but also supports shrinkage toward a stable allocation. This motivates the dynamic factor allocation in this thesis: factor weights can vary with lagged factor and macro-financial information, but deviations from the static allocation are penalized.
 
-The present study follows this literature by constructing value, profitability, conservative investment, and momentum factor sleeves within the S\&P 500 universe. Unlike much of the anomaly literature, however, these sleeves are not the final trading strategy. They are building blocks for active tilts around an S\&P 500 benchmark. Constructing the sleeves within a large-cap universe and imposing benchmark-relative portfolio constraints makes the design closer to an implementable index-enhancement strategy than to an unconstrained anomaly portfolio.
+This literature suggests two practical restrictions. First, the timing model should be evaluated out of sample because in-sample fit is not informative about a deployable factor allocation. Second, the model should not turn small estimated differences into large reallocations across factor portfolios. The shrinkage penalty in Section~\ref{sec:model-methodology} treats the static factor allocation as a prior allocation and allows timing only when the validation sample supports it.
 
-\subsection{Return Predictability, Factor Timing, and Shrinkage}
+\subsection{Regime-Dependent Allocation}
 
-A second relevant literature studies time variation in expected returns. \citet{cochrane2011discount} emphasizes discount-rate variation as a central issue in asset pricing, implying that expected returns and risk premia can vary over time. However, the empirical performance of return prediction is controversial. \citet{goyalwelch2008} provide an influential critique, showing that many popular equity-premium predictors perform poorly out of sample relative to the historical average. \citet{goyalwelchzafirov2024} revisit the evidence with a longer sample and additional predictors and again find that many variables lose support when evaluated out of sample. These results motivate caution when using macro-financial predictors for tactical allocation.
+Regime-switching and bull-bear classification methods provide a basis for state-dependent allocation. \citet{hamilton1989new} introduces Markov-switching time-series models, while \citet{pagan2003bullbear} provide an empirical method for bull and bear market classification. \citet{ang2002international} and \citet{guidolin2007asset} show that portfolio weights can depend on market regimes. In this thesis, the regime model is more limited: an elastic-net logistic regression estimates next-month bear probability, and that probability adjusts factor weights across the four factor portfolios. It does not switch the portfolio out of equities.
 
-Other studies show that predictability may still be useful when it is economically constrained and evaluated out of sample. \citet{campbell2008predicting} find that predictive regressions can improve on the historical average when economically motivated restrictions are imposed, while \citet{rapach2010outofsample} show that forecast combinations can improve out-of-sample equity-premium prediction when individual models are unstable. \citet{brandt2009} propose parametric portfolio policies that model portfolio weights directly as functions of characteristics, reducing the need to estimate large covariance matrices. \citet{demiguel2009optimal} highlight the practical cost of estimation error in portfolio choice, motivating shrinkage and conservative allocation rules. Together, these papers motivate a disciplined approach to timing: predictive signals may be useful, but only when embedded in an out-of-sample design with regularization, validation, and economically meaningful constraints.
+The regime component is included because factor payoffs and factor risks can differ across market states. Momentum, value, profitability, and investment need not have the same payoff profile in drawdowns as in normal markets. At the same time, a benchmark-relative S\&P 500 strategy should not become a cash-timing strategy. The model therefore uses bear probability as a composition signal: high bear probability tilts the active factor mix toward profitability and conservative investment and away from earnings yield and momentum. This preserves the equity benchmark exposure while allowing the active book to reflect market-state information.
 
-The factor-timing literature is especially important for this thesis. \citet{moreira2017volatilitymanaged} show that volatility-managed portfolios can improve risk-adjusted performance across several factors by reducing exposure when volatility is high. \citet{haddad2020factor} study optimal factor timing and argue that market-neutral equity factors are strongly and robustly predictable. Most directly, the Northern Trust Asset Management research report \textit{Dynamic Factor Timing} develops a practical dynamic factor-timing framework that uses regularization to determine how strongly timing signals should influence factor allocations relative to a baseline factor portfolio \citep{northerntrust2025dft}. The related academic article by \citet{lehnherr2025optimal} formalizes this idea in a high-dimensional factor-timing setting and shows how shrinkage can discipline timing signals, explicitly addressing the risk that unconstrained timing rules can overstate out-of-sample gains. This is closely related to the design of the present thesis: factor weights are allowed to vary with lagged factor performance, factor volatility, and macro-financial predictors, but the dynamic timing solution is shrunk toward a long-run factor allocation.
+\subsection{Machine Learning and Residual Returns}
 
-The current thesis differs from much of the factor-timing literature in two ways. First, it applies dynamic factor timing within an index-enhancement setting rather than as a standalone long-short factor allocation. Second, timing weights are not allowed to generate large short exposures. The final factor-timing weights are clipped to be nonnegative and normalized, and the active factor exposures are translated into benchmark-relative tilts around S\&P 500 market-cap weights. This makes the strategy more consistent with institutional index-enhancement mandates, where active risk must be controlled and benchmark exposure preserved.
+Machine learning can capture nonlinear interactions in expected-return prediction \citep{gu2020empirical, freyberger2020dissecting, kelly2019characteristics, kozak2020shrinking}. I use XGBoost because it is a standard tree-based method for nonlinear prediction \citep{chen2016xgboost}. Because the portfolio already contains explicit factor exposures, the stock-level model predicts residual returns rather than raw returns. This choice is motivated by the distinction between characteristics and factor loadings \citep{danieltitman1997, brennan1998alternative} and by evidence on residual or style-adjusted momentum \citep{blitz2011residual}. Analyst forecast variables are included because analyst recommendations and revisions can contain return-relevant information \citep{womack1996recommendations, jegadeesh2004analysts}.
 
-\subsection{Regime Detection and Regime-Aware Allocation}
+Predicting residual returns also reduces double counting. If the stock-level model predicted raw returns, it could rediscover the same value, profitability, investment, and momentum patterns already used to form the active factor portfolios. By subtracting benchmark and factor payoffs through a rolling projection, the target focuses the machine-learning step on residual cross-sectional variation. The forecast is then used only as a sign-preserving adjustment to the existing active book. This keeps the machine-learning component subordinate to the benchmark-relative portfolio design and avoids turning it into an unconstrained stock-selection strategy.
 
-Financial markets often exhibit regime-dependent behavior. \citet{hamilton1989new} introduces a Markov-switching approach to modeling regime changes in time series, providing a foundation for later work on state-dependent asset returns. \citet{maheu2000bullbear} use a Markov-switching model with duration dependence to identify bull and bear markets in stock returns, while \citet{pagan2003bullbear} propose a rule-based framework for classifying bull and bear phases in equity markets. In asset allocation, regime shifts matter because expected returns, volatilities, and correlations can change across states. \citet{ang2002international} and \citet{guidolin2007asset} show that optimal portfolio weights can vary materially when regime shifts are incorporated into the allocation problem.
+\subsection{Data Mining and Implementation}
 
-This literature motivates the regime-detection component of the present study, but the implementation is intentionally conservative. The regime model produces a next-month bear-market probability using supervised learning, combining drawdown-based information with rolling statistical stress features based on market returns, volatility, downside risk, drawdowns, VIX, credit spreads, and term spreads. The statistical method uses elastic-net logistic regression, building on the regularization framework of \citet{zou2005elasticnet} and the coordinate-descent implementation of \citet{friedman2010regularization}. Regularization is important because regime features are correlated and because aggressive regime models can easily overfit historical crises.
+Empirical asset-pricing results are vulnerable to data mining and post-publication decay. \citet{lo1990datasnooping}, \citet{harvey2016crosssection}, \citet{mclean2016academic}, and \citet{hou2020replicating} motivate out-of-sample testing and caution in interpreting anomaly returns. Implementation frictions are also central: \citet{balduzzilynch1999} and \citet{novymarxvelikov2016} show that transaction costs and turnover can materially change the economic value of return predictors. These papers motivate the out-of-sample design, turnover reporting, active-budget analysis, and transaction-cost robustness checks used in this thesis.
 
-The use of regime information in this thesis differs from traditional tactical asset allocation. The regime model is not used to exit the equity benchmark, sharply reduce market beta, or switch between cash and equities. Instead, bear probability makes a mild adjustment to factor composition. In high bear-probability states, the portfolio tilts away from value and momentum and toward profitability and conservative investment. This design is consistent with the evidence that momentum can be fragile in market stress and rebound states \citep{cooper2004marketstates, daniel2016momentum}, while profitability and conservative investment represent economically interpretable quality and defensiveness dimensions. The regime-aware layer therefore functions as a robustness adjustment within a benchmark-relative factor strategy, not as an aggressive market-timing system.
-
-\subsection{Machine Learning, Residual Alpha Prediction, and Stock-Level Overlays}
-
-The final component of the thesis relates to the growing literature on machine learning in empirical asset pricing. \citet{gu2020empirical} provide a comprehensive comparison of machine-learning methods for return prediction and show that nonlinear methods, particularly tree-based models and neural networks, can capture predictor interactions that are difficult to represent in linear specifications. \citet{freyberger2020dissecting} use nonparametric methods to identify which characteristics provide incremental information for expected returns, emphasizing the importance of flexible functional forms. \citet{kelly2019characteristics} connect characteristics with latent factor structure and time-varying loadings, while \citet{kozak2020shrinking} show that shrinkage is essential when extracting robust pricing information from high-dimensional characteristic-based factors.
-
-These studies justify the use of machine learning for stock-level prediction, but they also highlight a key risk: raw return forecasts can mix systematic factor exposure with stock-specific alpha. In an index-enhancement strategy that already contains explicit value, profitability, investment, and momentum tilts, using a machine-learning model to predict total stock returns may duplicate existing factor bets and obscure the source of performance. The distinction between characteristics and factor loadings is a longstanding issue in empirical asset pricing \citep{danieltitman1997}. To address this issue, the present thesis trains the stock-level model on factor-adjusted residual returns rather than total returns. For each stock, rolling betas are estimated with respect to the market and the four constructed factor sleeves, and the alpha target is defined as the next-month return net of these factor-implied components.
-
-This residual approach is related to \citet{brennan1998alternative}, who distinguish between factor loadings and security characteristics in explaining expected returns. It is also connected to \citet{blitz2011residual}, who show that residual momentum can isolate stock-specific momentum more effectively than conventional total-return momentum. The present thesis extends this logic beyond momentum by using XGBoost \citep{chen2016xgboost} to forecast residual returns from valuation, profitability, investment, momentum, size, beta, residual, volatility, and analyst forecast features. Analyst information is included because prior work finds that analyst recommendations and revisions contain return-relevant information, although the value of such information depends on context and stock characteristics \citep{womack1996recommendations, jegadeesh2004analysts}.
-
-The alpha overlay is also designed to preserve the benchmark-relative nature of the strategy. It is not implemented as an independent long-short portfolio. Instead, it is same-side: among stocks already overweighted by the factor and regime layers, the overlay strengthens names with high predicted residual alpha; among stocks already underweighted, it strengthens names with low predicted residual alpha. The overlay is zero-sum and L1-normalized, allowing the residual alpha model to add stock-selection value without changing the fundamental active-risk structure of the portfolio.
-
-\subsection{Out-of-Sample Discipline and Empirical Positioning}
-
-A major concern in empirical asset pricing is data mining. \citet{lo1990datasnooping} show that tests of asset-pricing models can suffer from data-snooping bias when portfolio sorts and test statistics are selected using the same data. \citet{harvey2016crosssection} argue that the large number of proposed factors requires higher statistical thresholds for newly discovered anomalies. \citet{mclean2016academic} find that many published return predictors experience performance decay out of sample and after publication. \citet{hou2020replicating} replicate a large set of anomalies and show that many fail to meet conventional or multiple-testing-adjusted significance thresholds, especially when microcap effects are mitigated and value-weighted returns are used.
-
-This thesis is designed with these concerns in mind. The factor-timing model is estimated using expanding-window training, validation, and test periods. The regime model predicts next-month bear labels using only lagged information and is evaluated out of sample. The stock-level alpha model uses rolling training windows and predicts one month ahead. The final portfolio is evaluated over an out-of-sample backtest and across multiple active-budget specifications. The empirical design therefore emphasizes predictive discipline, benchmark-relative implementation, and robustness rather than in-sample anomaly discovery.
-
-Overall, the existing literature supports the individual components of the proposed framework but leaves room for an integrated index-enhancement application. The factor literature motivates the value, profitability, investment, and momentum sleeves. The predictability and factor-timing literature motivates dynamic allocation with shrinkage and validation. The regime-switching literature motivates stress-aware factor adjustments. The machine-learning asset-pricing literature motivates nonlinear residual alpha prediction. The active-management literature motivates evaluating the final portfolio through tracking error, information ratio, active share, turnover, drawdown, and the reported Sharpe statistic. The contribution of this thesis is to combine these strands into a coherent S\&P 500 benchmark-relative enhancement framework that preserves benchmark exposure while allowing controlled active tilts from factor allocation, regime conditioning, and residual stock selection.
-
-\begin{table}[H]
-    \centering
-    \small
-    \caption{Nearest-paper positioning}
-    \label{tab:nearest-paper-positioning}
-    \resizebox{\linewidth}{!}{%
-    \begin{tabular}{p{0.23\linewidth}p{0.18\linewidth}p{0.27\linewidth}p{0.25\linewidth}}
-        \toprule
-        Paper/literature & Main object & Relevant insight & Difference in this thesis \\
-        \midrule
-        Treynor-Black, Grinold-Kahn, and Clarke-de Silva-Thorley active management & Benchmark-relative active portfolios & Active skill must be transferred through portfolio constraints and evaluated relative to benchmark risk. & Implements signals as long-only S\&P 500 tilts with explicit active budgets, turnover, active share, and tracking error. \\
-        Brandt-Santa-Clara-Valkanov parametric portfolio policies & Portfolio weights as functions of predictors & Conditioning information can enter directly into portfolio choice. & Conditions factor weights, but keeps the final object benchmark-relative and shrunk toward a long-run factor allocation. \\
-        Goyal-Welch and Campbell-Thompson out-of-sample predictability & Forecasting expected returns out of sample & Predictive regressions must be judged by out-of-sample stability and economic restrictions. & Uses rolling/expanding out-of-sample validation at each layer rather than in-sample timing fit. \\
-        Moreira-Muir and Haddad-Kozak-Santosh factor timing & Time-varying factor exposure & Factor payoffs can be conditionally predictable but timing needs discipline. & Applies timing to S\&P 500 active sleeves and passes the signal through long-only normalization. \\
-        Gu-Kelly-Xiu machine-learning asset pricing & High-dimensional stock return prediction & Nonlinear models can extract weak cross-sectional signals. & Predicts factor-adjusted residual returns and restricts the output to a same-side overlay. \\
-        Novy-Marx-Velikov transaction-cost analysis & Implementation frictions in anomaly returns & Turnover and trading costs can overturn gross anomaly performance. & Reports active-budget turnover, break-even costs, and transaction-cost-adjusted performance. \\
-        \bottomrule
-    \end{tabular}}
-\end{table}
+The empirical design therefore reports results across active budgets, model components, and transaction-cost assumptions. This helps distinguish the economically large static factor effect from the smaller dynamic, regime, and residual-return refinements. Auxiliary signal diagnostics are reported in Appendix~\ref{app:signal-diagnostics}, and additional robustness results are reported in Appendix~\ref{app:robustness-details}.
 
 %-------------------------------------------------------------------------------
-\section{Theoretical Framework}
-\label{sec:theoretical-framework}
-
-The framework can be read as an active-risk allocation problem around the S\&P 500. The investor begins with the capitalization-weighted benchmark and has a limited active budget \(B\) that can be spent on economically motivated deviations from that benchmark. The thesis asks how this active budget should be allocated across three sources of information: persistent characteristic premia, time variation in factor payoffs, and residual stock-specific alpha. The key restriction is that the final object must remain a long-only benchmark-relative portfolio, not an unconstrained anomaly strategy or a market-timing strategy.
-
-At formation month \(t\), let \(\mathcal{U}_t\) be the formation-date investable S\&P 500 universe and \(N_t=|\mathcal{U}_t|\). Stock-level vectors are written in bold and live in \(\mathbb{R}^{N_t}\): next-month returns are \(\mathbf r_{t+1}\), benchmark weights are \(\mathbf b_t\), portfolio weights are \(\mathbf w_{t,B}^{\ell}\), factor sleeve directions are \(\mathbf q_t^k\), raw active vectors are \(\mathbf a_t^\ell\), and residual-alpha overlays are \(\mathbf o_t\). Factor-level weights are written as \(\boldsymbol\omega_t^\ell\in\mathbb{R}^{K}\). The strategy layer is indexed by
-\[
-    \ell\in\mathcal{L}
-    =
-    \{\mathrm{LT},\mathrm{FT},\mathrm{RR},\mathrm{Full}\},
-\]
-while the factor set is
-\begin{equation}
-    \mathcal{K}
-    =
-    \{\EY,\GP,\INV,\MOM\},
-    \qquad K=|\mathcal{K}|=4.
-    \label{eq:theory-factor-set}
-\end{equation}
-The elements of \(\mathcal{K}\) are factor names, not numerical indices. Whenever a factor-indexed vector is displayed as a column vector, the fixed order is \((\EY,\GP,\INV,\MOM)\).
-
-\begin{table}[H]
-    \centering
-    \small
-    \setlength{\tabcolsep}{3pt}
-    \caption{Economic structure of the integrated index-enhancement framework}
-    \label{tab:theory-roadmap}
-    \resizebox{\linewidth}{!}{%
-    \begin{tabular}{p{0.17\linewidth}p{0.24\linewidth}p{0.20\linewidth}p{0.20\linewidth}}
-        \toprule
-        Layer & Economic question & Mathematical object & Output \\
-        \midrule
-        Benchmark & What is the passive S\&P 500 allocation? & \(\mathbf b_t\) & Benchmark return \(R_{b,t+1}\) \\
-        Factor sleeves & Which systematic active directions are allowed? & \(\mathbf q_t^k\), \(\mathbf Q_t\) & Factor payoffs \(f^k_{t+1}\) \\
-        Long-run/timing & How should active exposure be allocated across factors? & \(\boldsymbol\omega_t^{\mathrm{LT}}\), \(\boldsymbol\omega_t^{\mathrm{FT}}\) & \(\mathbf a_t^{\ell}\) \\
-        Regime rotation & Should factor composition change in stressed states? & \(p_t\), \(\mathcal{R}(\cdot)\) & \(\boldsymbol\omega_t^{\mathrm{RR}}\) \\
-        Residual alpha overlay & Which stocks have incremental residual return information? & \(\widehat{\alpha}_{n,t}\), \(\mathbf o_t\) & Same-side stock overlay \\
-        Implementation & How are views converted into holdings? & \(\mathcal{N}_+(\cdot)\), \(B\) & \(\mathbf w_{t,B}^{\ell}\) \\
-        \bottomrule
-    \end{tabular}}
-\end{table}
-
-\subsection{Benchmark-Relative Objective}
-
-The economic assumption behind index enhancement is that the benchmark exposure is valuable and should not be abandoned. Active management is therefore evaluated by the incremental return earned from deviations around the S\&P 500, not by the standalone return of an unconstrained trading rule.
-
-Given benchmark weights \(\mathbf b_t\) and implemented portfolio weights \(\mathbf w_{t,B}^{\ell}\), the benchmark and portfolio returns are
-\begin{align}
-    R_{b,t+1} &= \mathbf b_t'\mathbf r_{t+1},\\
-    R_{p,t+1}^{\ell,B}
-    &= (\mathbf w_{t,B}^{\ell})'\mathbf r_{t+1}.
-\end{align}
-The active return is the return on the implemented active deviation from the benchmark:
-\begin{equation}
-    A_{t+1}^{\ell,B}
-    =
-    R_{p,t+1}^{\ell,B}-R_{b,t+1}
-    =
-    (\mathbf w_{t,B}^{\ell}-\mathbf b_t)'\mathbf r_{t+1}.
-    \label{eq:theory-active-return}
-\end{equation}
-This equation is the central accounting identity of the thesis: the relevant economic object is \(\mathbf w_{t,B}^{\ell}-\mathbf b_t\), the active holding actually implemented after constraints.
-
-The active-budget parameter \(B\) controls the intensity of the intended active tilt before long-only normalization. Economically, \(B\) is the ex ante dial on how far the strategy tries to move away from the benchmark; ex post active intensity is measured by tracking error and active share. Because long-only constraints can change how raw signals are transferred into holdings, the implemented active deviation is not exactly \(B\mathbf a_t^\ell\). This distinction is important in constrained active management, where portfolio constraints can weaken the translation from forecasts to realized active positions \citep{clarke2002constraints}. The objective is therefore not merely to produce attractive signals, but to produce signals that survive the benchmark-relative, long-only implementation map.
-
-\subsection{Factor Sleeves as Systematic Active Bets}
-
-The first economic assumption is that several well-documented firm characteristics capture systematic return premia that can be used as active directions around the benchmark. Earnings yield measures value or cheapness; gross profitability measures quality and operating profitability; conservative investment captures disciplined investment and lower overinvestment; and momentum captures return continuation, although it is known to be crash-prone in stress and rebound states \citep{novymarx2013, fama2015five, asness2019quality, barroso2015momentum}.
-
-Each factor sleeve is represented by a zero-sum stock-level active vector \(\mathbf q_t^k\in\mathbb{R}^{N_t}\), with \(k\in\mathcal{K}\). Its realized payoff is
-\begin{equation}
-    f^k_{t+1}
-    =
-    (\mathbf q_t^k)'\mathbf r_{t+1},
-    \qquad k\in\mathcal{K}.
-    \label{eq:theory-factor-sleeve-return}
-\end{equation}
-Economically, \(f^k_{t+1}\) is the return to one benchmark-relative active direction, not the return of the final portfolio.
-
-Collect the four active directions in
-\begin{equation}
-    \mathbf Q_t
-    =
-    (\mathbf q_t^{\EY},\mathbf q_t^{\GP},
-    \mathbf q_t^{\INV},\mathbf q_t^{\MOM}),
-    \qquad
-    \mathbf f_{t+1}
-    =
-    \mathbf Q_t'\mathbf r_{t+1}.
-    \label{eq:theory-factor-matrix}
-\end{equation}
-The matrix \(\mathbf Q_t\) defines the permitted systematic active directions. Factor allocation then decides how much of the active budget to place in each direction.
-
-For stock \(n\), the return decomposition separates benchmark exposure, systematic factor-sleeve exposure, and residual return:
-\begin{equation}
-    r_{n,t+1}
-    =
-    \beta_{n,M,t}R_{b,t+1}
-    +
-    \sum_{k\in\mathcal{K}}\beta_{n,k,t}f^k_{t+1}
-    +
-    \epsilon_{n,t+1}.
-    \label{eq:factor_decomposition}
-\end{equation}
-This decomposition clarifies the portfolio roles of the later layers: factor timing changes exposure to \(\mathbf f_{t+1}\), while residual alpha prediction targets \(\epsilon_{n,t+1}\). It is an empirical projection used to define residual returns, not a claim that the benchmark and four sleeves fully span all priced risks. The specification also leaves room for the characteristics-versus-loadings interpretation of cross-sectional returns, because stock characteristics may contain information that is not fully summarized by estimated factor betas \citep{danieltitman1997, brennan1998alternative}.
-
-\subsection{Conditional Factor Premia and Shrinkage Intuition}
-
-The second economic assumption is that factor premia are not constant. The expected payoff of value, profitability, investment, or momentum may depend on recent factor performance, factor risk, and macro-financial conditions. Lagged factor returns proxy for factor momentum or reversal information; factor volatility measures uncertainty and risk scaling; real yields and yield changes summarize the discount-rate environment; the yield-curve slope proxies for business-cycle conditions; credit spreads measure stress and funding risk; and trailing market excess return captures recent risk appetite.
-
-Let \(\mathbf x_{k,t}^{F}\) denote the information vector for factor \(k\) observed at formation month \(t\). The conditional factor-premium idea is summarized by
-\begin{equation}
-    \mathbb{E}_t[f^k_{t+1}]
-    =
-    \mu_k^F(\mathbf x_{k,t}^{F}),
-    \qquad k\in\mathcal{K}.
-    \label{eq:conditional-factor-premium}
-\end{equation}
-The equation says that the next-month expected payoff of each factor sleeve may vary with information known before the payoff is realized.
-
-In portfolio terms, factor timing chooses a factor-weight vector
-\[
-    \boldsymbol\omega_t^{\mathrm{FT}}\in\Delta_K,
-    \qquad
-    \Delta_K=\{\boldsymbol\omega\in\mathbb{R}_+^K:\mathbf 1'\boldsymbol\omega=1\}.
-\]
-The long-run allocation \(\boldsymbol\omega_t^{\mathrm{LT}}\) acts as a stable prior, while the timing model allows validation-supported deviations from that prior. This shrinkage intuition is important because estimated means and covariances are noisy in portfolio problems \citep{demiguel2009optimal}. A large shrinkage value means that the model mostly trusts the long-run factor allocation; a small shrinkage value means that the validation period supports stronger conditional timing deviations.
-
-\subsection{Regime-Aware Factor Rotation}
-
-The third economic assumption is that factor payoffs can behave differently in stressed market states. Regime information is useful here only if it improves the composition of active factor exposure without turning the strategy into an equity market-timing rule.
-
-Let \(\mathbf z^R_t\) be the selected, imputed, and standardized regime-feature vector available at formation month \(t\), and let \(s^P_{t+1}\) denote the next-month price-based economic state used as the supervised target. The regime model produces a bear-market probability
-\begin{equation}
-    p_t
-    =
-    \Pr(s^P_{t+1}=\mathrm{bear}\mid \mathbf z^R_t).
-    \label{eq:theory-bear-probability}
-\end{equation}
-This probability is not used to exit equities or reduce the benchmark allocation. It is used only to rotate factor composition.
-
-The rotation map is
-\begin{equation}
-    \boldsymbol\omega_t^{\mathrm{RR}}
-    =
-    \mathcal{R}(\boldsymbol\omega_t^{\mathrm{FT}},p_t),
-    \qquad
-    \boldsymbol\omega_t^{\mathrm{RR}}\in\Delta_K.
-    \label{eq:theory-regime-rotation}
-\end{equation}
-Economically, high bear probability tilts the factor mix away from value and momentum and toward profitability and conservative investment. This reflects the interpretation that profitability and conservative investment are quality or defensive dimensions, while momentum can be fragile around stress and rebound episodes \citep{asness2019quality, barroso2015momentum, daniel2016momentum}. The total equity benchmark remains in place.
-
-\subsection{Residual Alpha After Factor Adjustment}
-
-The fourth economic assumption is that stock-level predictors may contain incremental information after benchmark and factor exposures have been removed. This matters because the strategy already has explicit value, profitability, investment, and momentum tilts. Predicting raw returns could double-count the same factor premia that are already present in \(\mathbf Q_t\).
-
-Using the residual component from Equation~\eqref{eq:factor_decomposition}, the stock-level alpha function is
-\begin{equation}
-    \alpha_{n,t}
-    =
-    \mathbb{E}_t[\epsilon_{n,t+1}\mid \mathbf x_{n,t}^{\alpha}]
-    =
-    m(\mathbf x_{n,t}^{\alpha}),
-    \label{eq:theory-residual-alpha}
-\end{equation}
-where \(\mathbf x_{n,t}^{\alpha}\) contains stock-level characteristics, residual-return features, beta estimates, volatility measures, and analyst-information variables known at month \(t\). The portfolio implication is that machine learning is used to predict incremental residual return, not to rebuild the factor model from raw stock returns.
-
-The empirical forecast \(\widehat{\alpha}_{n,t}\) is converted into a same-side overlay relative to the regime-rotated active vector \(\mathbf a_t^{\mathrm{RR}}\). Let \(\mathcal{S}_t^+\) denote high-alpha stocks among the names with \(a^{\mathrm{RR}}_{n,t}>0\), and let \(\mathcal{S}_t^-\) denote low-alpha stocks among the names with \(a^{\mathrm{RR}}_{n,t}<0\). In the empirical implementation these sets are formed as the relevant top and bottom predicted-alpha deciles. The raw overlay has the same sign as the existing active view:
-\begin{equation}
-    \tilde{o}_{n,t}
-    \propto
-    (a^{\mathrm{RR}}_{n,t})_+\mathbf{1}\{n\in\mathcal{S}_t^+\}
-    -
-    (-a^{\mathrm{RR}}_{n,t})_+\mathbf{1}\{n\in\mathcal{S}_t^-\}.
-    \label{eq:theory-raw-alpha-overlay}
-\end{equation}
-Thus high predicted residual alpha strengthens existing overweights, while low predicted residual alpha strengthens existing underweights.
-
-To ensure that the alpha signal remains a pure active overlay, the raw vector is demeaned and L1-normalized:
-\begin{equation}
-    \bar{o}_t
-    =
-    \frac{1}{N_t}\mathbf{1}'\tilde{\mathbf o}_t,
-    \qquad
-    \mathbf o_t
-    =
-    \frac{\tilde{\mathbf o}_t-\bar{o}_t\mathbf{1}}
-    {\|\tilde{\mathbf o}_t-\bar{o}_t\mathbf{1}\|_1}.
-    \label{eq:theory-alpha-overlay-normalization}
-\end{equation}
-The resulting overlay satisfies \(\mathbf{1}'\mathbf o_t=0\) and \(\|\mathbf o_t\|_1=1\). Zero-sum and L1 normalization prevent the residual-alpha signal from becoming an independent long-short alpha portfolio.
-
-\subsection{Integrated Mapping from Signals to Holdings}
-
-The complete framework is a sequence of maps from signals to implementable holdings. For the factor-based layers,
-\begin{equation}
-    \mathbf a_t^{\ell}
-    =
-    \mathbf Q_t\boldsymbol\omega_t^{\ell},
-    \qquad
-    \ell\in\{\mathrm{LT},\mathrm{FT},\mathrm{RR}\}.
-    \label{eq:theory-active-vector-map}
-\end{equation}
-This equation makes the role of \(\mathbf Q_t\) and \(\boldsymbol\omega_t^\ell\) explicit: \(\mathbf Q_t\) defines stock-level active directions, while \(\boldsymbol\omega_t^\ell\) allocates exposure across those directions.
-
-The intended active view is scaled by \(B\) and then mapped into a long-only portfolio:
-\begin{equation}
-    \mathbf w_{t,B}^{\ell}
-    =
-    \mathcal{N}_{+}\!\left(\mathbf b_t+B\mathbf a_t^{\ell}\right),
-    \qquad
-    \ell\in\{\mathrm{LT},\mathrm{FT},\mathrm{RR}\}.
-    \label{eq:theory-base-portfolios}
-\end{equation}
-Here \(\mathcal{N}_{+}(\cdot)\) clips negative weights and renormalizes the remaining holdings. The implemented active deviation is therefore \(\mathbf w_{t,B}^{\ell}-\mathbf b_t\), not mechanically \(B\mathbf a_t^\ell\).
-
-The full strategy adds the residual-alpha overlay only after the regime-rotated portfolio has been formed:
-\begin{equation}
-    \mathbf w_{t,B}^{\mathrm{Full}}
-    =
-    \mathcal{N}_{+}\!\left(
-    \mathbf w_{t,B}^{\mathrm{RR}}
-    +
-    \kappa_{\alpha}B\mathbf o_t
-    \right),
-    \qquad
-    \kappa_{\alpha}=1.5.
-    \label{eq:theory-full-portfolio}
-\end{equation}
-The scale \(\kappa_{\alpha}\) is fixed ex ante. It makes the residual-alpha signal economically visible, but the same-side selection rule, zero-sum normalization, L1 normalization, active-budget scaling, and long-only map keep it from becoming a separate long-short strategy. The theoretical interpretation is therefore disciplined and sequential: long-run factors supply the main active exposure, factor timing changes the factor mix, regime detection mildly rotates that mix in stressed states, and residual alpha refines stock selection within the existing active book.
-
-\begin{center}
-\fbox{%
-\begin{minipage}{0.92\linewidth}
-\textbf{Testable Implications.}
-\begin{enumerate}
-    \item Long-run characteristic sleeves should improve benchmark-relative performance if factor premia survive long-only implementation.
-    \item Dynamic factor timing should add value relative to the long-run allocation, but the gain may be modest because timing signals are shrunk toward the prior.
-    \item High bear probabilities should rotate weights away from value and momentum and toward profitability and conservative investment.
-    \item Predicted residual alpha should show monotonic realized residual returns across predicted-alpha portfolios if it contains stock-selection information.
-    \item Moderate active budgets should deliver high information ratios even if the highest active budget delivers the highest absolute return.
-\end{enumerate}
-\end{minipage}}
-\end{center}
-
-%-------------------------------------------------------------------------------
-\section{Methodology}
-\label{sec:methodology}
-
-\subsection{Out-of-Sample Design and Notation}
-
-The empirical design is a monthly out-of-sample procedure. At formation month \(t\), the model observes data available at or before month-end \(t\), forms weights, and then evaluates realized returns in month \(t+1\). The notation separates the formation universe from the realized-return evaluation set. The formation universe \(\mathcal{U}_t\) contains historical S\&P 500 constituents with usable formation-date information; \(N_t=|\mathcal{U}_t|\). The realized-return support is
-\begin{equation}
-    \mathcal{E}_t
-    =
-    \{n\in\mathcal{U}_t:r_{n,t+1}\text{ is observed as a continuous next-month CRSP return}\}.
-    \label{eq:evaluation-set}
-\end{equation}
-The economic formation universe remains \(\mathcal U_t\); \(\mathcal E_t\) is not an ex ante investability screen. In the implemented return calculation, stock-level payoff vectors are evaluated on the common realized-return support \(\mathcal{E}_t\). Benchmark weights are then renormalized on that same support:
-\begin{equation}
-    b^{\mathcal{E}}_{n,t}
-    =
-    \frac{\mathrm{ME}_{n,t}}
-    {\sum_{i\in\mathcal{E}_t}\mathrm{ME}_{i,t}},
-    \qquad n\in\mathcal{E}_t.
-    \label{eq:evaluation-benchmark-weight}
-\end{equation}
-The benchmark, LT, FT, RR, and Full portfolio returns are all computed on \(\mathcal{E}_t\) using weights that sum to one on \(\mathcal{E}_t\). Thus missing-return stocks do not receive a zero-return contribution; they are omitted from the common return support and the remaining benchmark and strategy weights are renormalized consistently. Signal values use only formation-date information, while the \(\mathcal{E}_t\) convention is an evaluation-support convention that matches the reproducible notebook implementation.
-
-\newpage
-\noindent\textbf{Algorithm 1: Monthly out-of-sample index-enhancement procedure.}
-\begin{center}
-    \small
-    \begin{minipage}{0.94\linewidth}
-        \begin{enumerate}
-            \item Define \(\mathcal{U}_t\) from historical S\&P 500 membership and construct benchmark weights \(\mathbf b_t\).
-            \item Construct value, profitability, conservative-investment, and momentum factor sleeves \(\mathbf q_t^k\).
-            \item Estimate the long-run factor allocation \(\boldsymbol\omega_t^{\mathrm{LT}}\).
-            \item Estimate the factor-timing model, select shrinkage \(\widehat{\lambda}_t\), and compute \(\boldsymbol\omega_t^{\mathrm{FT}}\).
-            \item Estimate the next-month bear probability \(p_t\) from lagged regime features.
-            \item Rotate factor weights to obtain \(\boldsymbol\omega_t^{\mathrm{RR}}\).
-            \item Predict factor-adjusted residual alpha \(\widehat{\alpha}_{n,t}\) using the rolling XGBoost model.
-            \item Construct the same-side residual-alpha overlay \(\mathbf o_t\).
-            \item Form long-only portfolios \(\mathbf w_{t,B}^{\ell}\) for each active budget \(B\).
-            \item Observe month \(t+1\) returns and evaluate absolute and benchmark-relative performance.
-        \end{enumerate}
-    \end{minipage}
-\end{center}
-
-\begin{table}[H]
-    \centering
-    \small
-    \caption{Core portfolio notation}
-    \label{tab:portfolio-notation}
-    \begin{tabular}{p{0.25\linewidth}p{0.65\linewidth}}
-        \toprule
-        Symbol & Definition \\
-        \midrule
-        \(\mathcal{U}_t\), \(N_t\) & Formation-date S\&P 500 investable universe and its size. \\
-        \(\mathcal{E}_t\) & Realized-return evaluation set with observed continuous \(t+1\) returns. \\
-        \(\mathcal K=\{\EY,\GP,\INV,\MOM\}\), \(K=4\) & Factor-name set and its cardinality. \\
-        \(\mathcal{L}\) & Strategy-layer set \(\{\mathrm{LT},\mathrm{FT},\mathrm{RR},\mathrm{Full}\}\). \\
-        \(\mathbf r_{t+1}\) & Vector of next-month stock returns, aligned to the portfolio holdings being evaluated. \\
-        \(\mathbf b_t\), \(\mathbf w_{t,B}^{\ell}\) & Benchmark weights and strategy-\(\ell\) portfolio weights at active budget \(B\). \\
-        \(\mathbf q_t^k\), \(\mathbf Q_t\) & Stock-level factor sleeve \(k\) and sleeve matrix \((\mathbf q_t^{\EY},\mathbf q_t^{\GP},\mathbf q_t^{\INV},\mathbf q_t^{\MOM})\). \\
-        \(\mathbf f_{t+1}\), \(f^k_{t+1}\) & Factor-return vector \(\mathbf Q_t'\mathbf r_{t+1}\) and payoff of sleeve \(k\). \\
-        \(\mathbf a_t^\ell\) & Raw stock-level active vector before budget scaling and long-only normalization. \\
-        \(B\) & Active-budget parameter scaling the intended active view before long-only normalization. \\
-        \bottomrule
-    \end{tabular}
-\end{table}
-
-\begin{table}[H]
-    \centering
-    \small
-    \caption{Main model outputs and helper operators}
-    \label{tab:model-notation}
-    \begin{tabular}{p{0.26\linewidth}p{0.64\linewidth}}
-        \toprule
-        Symbol & Definition \\
-        \midrule
-        \(\boldsymbol\omega_t^{\mathrm{LT}}\), \(\boldsymbol\omega_t^{\mathrm{FT}}\), \(\boldsymbol\omega_t^{\mathrm{RR}}\) & Long-run, factor-timing, and regime-rotated factor-weight vectors. \\
-        \(p_t\), \(h_t\) & Next-month bear probability and the portfolio-use rotation intensity derived from it. \\
-        \(\widehat{\alpha}_{n,t}\), \(\widetilde{\alpha}_{n,t}\), \(\mathbf o_t\) & Predicted residual alpha, standardized alpha score, and final same-side alpha overlay. \\
-        \(\Pi_+:\mathbb{R}^{K}\to\Delta_K\) & Clips negative factor scores and normalizes the remaining positive entries. \\
-        \(\mathcal{N}_+:\mathbb{R}^{N_t}\to\Delta_{N_t}\) & Clips negative stock weights and renormalizes to a long-only portfolio. \\
-        \(\Lambda(u)\) & Logistic link \((1+\exp(-u))^{-1}\). \\
-        \(\widehat{\mathrm{Cov}}_{\mathcal{T}}(\cdot,\cdot)\) & Sample covariance computed over training window \(\mathcal{T}\). \\
-        \(\widehat{\mathrm{Corr}}_{\mathcal{T}}(\cdot,\cdot)\) & Sample correlation computed over training window \(\mathcal{T}\). \\
-        \bottomrule
-    \end{tabular}
-\end{table}
-
-The different components begin at different dates because they require different histories and data sources. Table~\ref{tab:sample-alignment} reports the sample alignment used by the generated out-of-sample files. The final portfolio sample is the common sample where factor timing, regime probability, residual alpha, and portfolio inputs are all available.
-
-\begin{table}[H]
-    \centering
-    \small
-    \setlength{\tabcolsep}{3pt}
-    \caption{Out-of-sample sample alignment across model components}
-    \label{tab:sample-alignment}
-    \resizebox{\linewidth}{!}{%
-    \begin{tabular}{p{0.17\linewidth}p{0.12\linewidth}p{0.12\linewidth}p{0.09\linewidth}p{0.24\linewidth}}
-        \toprule
-        Component & First month & Last month & Months & Role \\
-        \midrule
-        Factor-timing output & 1998-11 & 2025-12 & 326 & Supplies \(\boldsymbol\omega_t^{\mathrm{FT}}\). \\
-        Regime probabilities & 1978-08 & 2026-02 & 571 & Evaluates \(p_t\) diagnostics and supplies regime probabilities. \\
-        Alpha predictions & 1983-02 & 2025-12 & 515 & Evaluates residual-alpha forecasts. \\
-        Final backtest & 1998-11 & 2025-12 & 326 & Common sample for all required signals and returns. \\
-        \bottomrule
-    \end{tabular}}
-\end{table}
-
-For any strategy layer \(\ell\), benchmark-relative performance is evaluated through
-\begin{align}
-    R_{b,t+1} &= \mathbf b_t'\mathbf r_{t+1},\\
-    R_{p,t+1}^{\ell,B}
-    &= (\mathbf w_{t,B}^{\ell})'\mathbf r_{t+1},\\
-    A_{t+1}^{\ell,B}
-    &=
-    R_{p,t+1}^{\ell,B}-R_{b,t+1}
-    =
-    (\mathbf w_{t,B}^{\ell}-\mathbf b_t)'\mathbf r_{t+1}.
-    \label{eq:method-active-return}
-\end{align}
-This identity is the empirical link between portfolio construction and evaluation: only the realized implemented deviation from benchmark weights generates active return. It is used consistently in the performance evaluation: tracking error and information ratio are computed from \(A_{t+1}^{\ell,B}\), while return, volatility, drawdown, and the reported Sharpe statistic are computed from \(R_{p,t+1}^{\ell,B}\).
-
-\subsection{Data Sources and Sample Construction}
-
-\textit{Purpose.} The data construction step builds a monthly panel that can support benchmark reconstruction, factor sleeve construction, regime prediction, residual-alpha prediction, and final portfolio evaluation without using information unavailable at formation month \(t\).
-
-\textit{Inputs known at formation month \(t\).} The stock universe comes from historical S\&P 500 membership. CRSP monthly stock data provide identifiers, returns, prices, shares outstanding, and industry information. Market equity is computed from CRSP price and shares outstanding. Compustat and WRDS Financial Ratios provide accounting variables, linked to CRSP through CCM. I/B/E/S Summary History provides analyst forecast information. Fama-French data, VIX data, Treasury yields, CPI inflation, and Moody's Baa yields provide market and macro-financial variables.
-
-\textit{Construction.} All series are converted to month-end timestamps. Accounting variables are assigned using public or reporting availability dates so that they enter only after they would have been observable. Analyst records are reduced to the last available \texttt{STATPERS} observation in each stock-month. For stock \(n\), \(r_{n,t+1}\) is the next monthly CRSP return only when the next observation is exactly one month after \(t\); otherwise it is set to missing. This continuity rule affects realized-return evaluation and residual-target construction, not the economic definition of the formation-date universe.
-
-\textit{Out-of-sample protocol.} All model fitting, standardization, feature selection, hyperparameter selection, and portfolio construction are performed within the relevant training window and then applied to the next test month. The final backtest uses the common 1998-11 to 2025-12 sample in which all required portfolio signals are available.
-
-\textit{Output passed to the next layer.} The output is a month-end stock panel with benchmark weights, factor signals, realized returns, macro variables, and analyst variables, plus realized factor and benchmark return series.
-
-\textit{Economic interpretation.} The data design keeps the empirical exercise close to an institutional large-cap index-enhancement setting: the universe is historical S\&P 500 membership, factor legs are value-weighted, and the final portfolio remains long-only.
-
-\subsection{Factor Sleeve Construction}
-
-\textit{Purpose.} Factor sleeves convert stock characteristics into systematic benchmark-relative active directions. A sleeve is not the final portfolio; it is one permitted direction in which the strategy can spend active budget.
-
-\textit{Inputs known at formation month \(t\).} In the portfolio backtest, sleeve construction is performed on the same realized-return support \(\mathcal{E}_t\) used for benchmark and strategy returns. The implemented benchmark vector in this subsection is therefore \(\mathbf b_t=\mathbf b_t^{\mathcal{E}}\) from Equation~\eqref{eq:evaluation-benchmark-weight}. This is a realized-payoff alignment convention rather than the economic definition of the formation universe: stock signals and ranks use only information available at month \(t\), while \(\mathcal E_t\) keeps benchmark returns, sleeve payoffs, and enhanced portfolio returns on the same observed-return support.
-
-The four stock-level sorting signals are defined in Table~\ref{tab:factor-sorting-signals}. A larger value always indicates the side that receives the positive leg of the factor sleeve.
-
-\begin{table}[H]
-    \centering
-    \small
-    \caption{Factor-sleeve sorting signals}
-    \label{tab:factor-sorting-signals}
-    \resizebox{\linewidth}{!}{%
-    \begin{tabular}{>{\raggedright\arraybackslash}p{0.15\linewidth}
-                    >{\raggedright\arraybackslash}p{0.20\linewidth}
-                    >{\raggedright\arraybackslash}p{0.35\linewidth}
-                    >{\raggedright\arraybackslash}p{0.20\linewidth}}
-        \toprule
-        Sleeve & Sorting signal & Implementation convention & Economic motivation \\
-        \midrule
-        Earnings yield \((\EY)\) & \texttt{value\_signal} & Uses \texttt{ep\_exi}; if missing, falls back to \texttt{bm}. Higher values represent cheaper stocks. & Cheaper stocks and the value premium. \\
-        Gross profitability \((\GP)\) & \texttt{gprof} & Higher values represent more profitable firms. & Profitability, quality, and cash-flow strength. \\
-        Conservative investment \((\INV)\) & \texttt{inv\_conservative} & Uses \texttt{inv\_conservative} when available. If unavailable, it is set to negative \texttt{investment\_w}; if that is unavailable, to negative \texttt{investment\_clean}. Higher values represent more conservative investment. & Investment discipline and lower overinvestment. \\
-        Momentum \((\MOM)\) & \texttt{mom\_12\_1} & Product of 11 lagged monthly returns, excluding the formation-month return, computed within continuous monthly stock histories. & Return continuation, with crash-prone momentum exposure. \\
-        \bottomrule
-    \end{tabular}}
-\end{table}
-
-The momentum signal is
-\begin{equation}
-    s^{\MOM}_{n,t}
-    =
-    \prod_{h=1}^{11}(1+r_{n,t-h})-1.
-    \label{eq:momentum-signal}
-\end{equation}
-Momentum uses continuous lagged returns and excludes the formation-month return, so it is known before the \(t+1\) payoff.
-
-\textit{Estimator.} For each factor \(k\in\mathcal{K}\), let \(\mathcal{V}_t^k\subseteq\mathcal{E}_t\) be the stocks with a non-missing signal and positive benchmark weight at formation month \(t\). Let \(\operatorname{rank}^k_{n,t}\) be the ascending rank of \(s^k_{n,t}\) within \(\mathcal{V}_t^k\), and let \(N_t^k=|\mathcal{V}_t^k|\). The ranking step converts an economic characteristic into an implementable active direction. Stocks with high values of the characteristic form the positive leg because they represent the side of the factor the strategy wants to overweight. Stocks with low values form the negative leg because they represent the side that funds the active tilt relative to the benchmark. The high- and low-signal groups are
-\begin{align}
-    H_t^k
-    &=
-    \{n\in\mathcal{V}_t^k:
-    \operatorname{rank}_{n,t}^k>\lfloor0.70N_t^k\rfloor\},\\
-    L_t^k
-    &=
-    \{n\in\mathcal{V}_t^k:
-    \operatorname{rank}_{n,t}^k\leq\lfloor0.30N_t^k\rfloor\}.
-\end{align}
-Months with fewer than 20 usable stocks, or with infeasible high and low groups, receive a zero vector for that sleeve rather than being dropped from the portfolio month. Otherwise, the sleeve vector is
-\begin{equation}
-    q_{n,t}^{k}
-    =
-    \frac{\mathrm{ME}_{n,t}\mathbf{1}\{n\in H_t^k\}}
-    {\sum_{i\in H_t^k}\mathrm{ME}_{i,t}}
-    -
-    \frac{\mathrm{ME}_{n,t}\mathbf{1}\{n\in L_t^k\}}
-    {\sum_{i\in L_t^k}\mathrm{ME}_{i,t}},
-    \qquad n\in\mathcal{E}_t.
-    \label{eq:factor-active-vector}
-\end{equation}
-Although \(\mathbf q_t^k\) is written as a zero-sum long-minus-short vector, it should be interpreted as an active direction around the benchmark. In the final strategy, this direction is added to benchmark weights and passed through long-only normalization. The sleeve therefore defines where the strategy may overweight and underweight; it is not itself the final traded portfolio.
-The 30\% tail cutoff balances signal strength against breadth in the large-cap S\&P 500 universe: it focuses the sleeve on meaningfully high and low characteristic values while keeping each leg diversified. Because the high- and low-signal legs are value-weighted, each sleeve is closer to an implementable large-cap active tilt than to an equal-weight anomaly sort.
-
-\textit{Out-of-sample protocol.} Sleeve weights are constructed using only formation-date characteristics and market equity. The realized sleeve return is then observed over the next month:
-\begin{equation}
-    f^k_{t+1}
-    =
-    (\mathbf q_t^k)'\mathbf r_{t+1},
-    \qquad
-    \mathbf f_{t+1}=\mathbf Q_t'\mathbf r_{t+1}.
-    \label{eq:factor-return-vector}
-\end{equation}
-This payoff is used later for long-run allocation, factor timing, and residualization.
-
-\textit{Output passed to the next layer.} The factor-sleeve matrix \(\mathbf Q_t\) and factor-return vector \(\mathbf f_{t+1}\) are passed to the timing model.
-
-\textit{Economic interpretation.} The sleeves define the systematic active opportunity set. The allocation model can change how much exposure is assigned to each sleeve, but it cannot introduce arbitrary stock-level active directions outside \(\mathbf Q_t\) until the residual-alpha overlay.
-
-\subsection{Factor Timing Model}
-
-\textit{Purpose.} Factor timing estimates whether the active factor budget should be reallocated across value, profitability, investment, and momentum. The model trades off conditional timing information against a long-run factor-allocation prior.
-
-\textit{Inputs known at formation month \(t\).} For each \(k\in\mathcal{K}\), the factor-specific lagged predictors are
-\begin{align}
-    r_t^{k,(3)}
-    &=
-    \prod_{h=0}^{2}(1+f^k_{t-h})-1,\\
-    r_t^{k,(12)}
-    &=
-    \prod_{h=0}^{11}(1+f^k_{t-h})-1,\\
-    \sigma_t^{k,(3)}
-    &=
-    \operatorname{sd}(f^k_t,f^k_{t-1},f^k_{t-2}).
-    \label{eq:timing-lagged-factor-predictors}
-\end{align}
-These variables are written with subscript \(t\) because they are observed after month \(t\) closes and before the \(t+1\) payoff is realized.
-
-The macro-financial vector is
-\begin{equation}
-    \mathbf m_t
-    =
-    (\mathrm{RY}_t,\mathrm{Slope}_t,\Delta y_t,
-    \mathrm{Credit}_t,R_t^{M,(3)})',
-    \label{eq:macro-timing-vector}
-\end{equation}
-where the entries are the one-year real yield, yield-curve slope, yield change, credit spread, and trailing three-month market excess return. The factor-timing predictor vector is
-\[
-    \mathbf c_{k,t}
-    =
-    (r_t^{k,(3)},r_t^{k,(12)},\sigma_t^{k,(3)})',
-\]
-where \(\mathbf c_{k,t}\) collects the factor-specific timing variables. The full predictor vector is
-\begin{equation}
-    \mathbf x_{k,t}^{F}
-    =
-    (1,\mathbf c_{k,t}',\mathbf m_t')'
-    \in\mathbb{R}^{D}.
-    \label{eq:factor-timing-predictor}
-\end{equation}
-All timing predictors are standardized using training-window means and standard deviations, then the fitted transformation is applied unchanged to validation and test observations.
-
-\textit{Estimator.} The model is estimated in interaction-return space. The timing model does not forecast each factor return through a separate predictive regression. Instead, it asks a portfolio-policy question: which predictor-conditioned factor tilts would have been rewarded by subsequent factor payoffs? The interaction-return representation answers this question by multiplying predictors observed at month \(\tau\) by the factor payoff realized in month \(\tau+1\). For each training observation,
-\begin{equation}
-    \mathbf g^k_{\tau+1}
-    =
-    f^k_{\tau+1}\mathbf x_{k,\tau}^{F},
-    \qquad
-    \mathbf g_{\tau+1}
-    =
-    ((\mathbf g^{\EY}_{\tau+1})',
-    (\mathbf g^{\GP}_{\tau+1})',
-    (\mathbf g^{\INV}_{\tau+1})',
-    (\mathbf g^{\MOM}_{\tau+1})')'.
-    \label{eq:timing-interactions}
-\end{equation}
-If a predictor tends to be high before a factor performs well, the corresponding interaction return has a positive historical average payoff. The timing estimator can then assign positive weight to that predictor-factor interaction.
-
-The mean vector measures which predictor-factor interactions have historically earned positive payoffs. The covariance matrix measures how unstable or correlated those interaction payoffs are. Together they allow the timing policy to trade off expected timing reward against timing risk and estimation risk. Within the training window \(\mathcal{T}^{F,\mathrm{tr}}_t\), define
-\begin{align}
-    \widehat{\boldsymbol\mu}_{g,t}
-    &=
-    \frac{1}{|\mathcal{T}^{F,\mathrm{tr}}_t|}
-    \sum_{\tau\in\mathcal{T}^{F,\mathrm{tr}}_t}
-    \mathbf g_{\tau+1},\\
-    \widehat{\boldsymbol\Sigma}_{g,t}
-    &=
-    \widehat{\mathrm{Cov}}_{\mathcal{T}^{F,\mathrm{tr}}_t}
-    (\mathbf g_{\tau+1},\mathbf g_{\tau+1}).
-    \label{eq:timing-g-moments}
-\end{align}
-The long-run moments are
-\begin{align}
-    \widehat{\boldsymbol\mu}_{f,t}
-    &=
-    \frac{1}{|\mathcal{T}^{F,\mathrm{tr}}_t|}
-    \sum_{\tau\in\mathcal{T}^{F,\mathrm{tr}}_t}
-    \mathbf f_{\tau+1},\\
-    \widehat{\boldsymbol\Sigma}_{f,t}
-    &=
-    \widehat{\mathrm{Cov}}_{\mathcal{T}^{F,\mathrm{tr}}_t}
-    (\mathbf f_{\tau+1},\mathbf f_{\tau+1}).
-\end{align}
-The raw long-run score is
-\begin{equation}
-    \widetilde{\boldsymbol\omega}^{\mathrm{LT}}_t
-    =
-    \left(\widehat{\boldsymbol\Sigma}_{f,t}+\eta I_K\right)^{-1}
-    \widehat{\boldsymbol\mu}_{f,t},
-    \qquad
-    \eta=10^{-4}.
-    \label{eq:long-run-factor-score}
-\end{equation}
-The ridge term stabilizes the inversion. The raw factor scores are statistical scores, not directly implementable factor weights. The positive-simplex map is an implementation discipline: it clips negative scores and normalizes the remaining positive entries so the factor allocation remains long-only.
-
-For any \(v\in\mathbb{R}^{K}\), the positive-simplex map converts raw scores into nonnegative factor weights that sum to one:
-\begin{equation}
-    \Pi_+(v)_k
-    =
-    \begin{cases}
-    \dfrac{\max(v_k,0)}
-    {\sum_{h\in\mathcal{K}}\max(v_h,0)},
-    & \sum_{h\in\mathcal{K}}\max(v_h,0)>0,\\[8pt]
-    \dfrac{1}{|\mathcal{K}|},
-    & \sum_{h\in\mathcal{K}}\max(v_h,0)=0,
-    \end{cases}
-    \qquad k\in\mathcal{K}.
-    \label{eq:positive-simplex-projection}
-\end{equation}
-This operator ensures that factor allocations are nonnegative and sum to one. If all raw scores are non-positive, the rule falls back to equal factor weights rather than producing an undefined allocation.
-
-Since each of the \(K\) factors has \(D\) timing coefficients, define \(M=KD\) and let \(\boldsymbol\theta\in\mathbb{R}^{M}\) stack one \(D\)-dimensional coefficient block for each factor. The prior \(\boldsymbol\theta_{0,t}\) places \(\boldsymbol\omega_t^{\mathrm{LT}}=\Pi_+(\widetilde{\boldsymbol\omega}^{\mathrm{LT}}_t)\) on the intercept positions and zero on all timing-interaction positions. For candidate shrinkage \(\lambda\), the estimator solves
-\begin{equation}
-    \widehat{\boldsymbol\theta}_{\lambda,t}
-    =
-    \arg\max_{\boldsymbol\theta}
-    \left[
-    \boldsymbol\theta'\widehat{\boldsymbol\mu}_{g,t}
-    -
-    \frac{1}{2}
-    \boldsymbol\theta'\widehat{\boldsymbol\Sigma}_{g,t}\boldsymbol\theta
-    -
-    \frac{\lambda}{2}
-    \|\boldsymbol\theta-\boldsymbol\theta_{0,t}\|_2^2
-    \right].
-    \label{eq:timing-objective}
-\end{equation}
-The first term rewards timing coefficients whose historical interaction payoffs are high. The second term penalizes timing rules that generate volatile or highly correlated interaction payoffs. The third term penalizes deviations from the long-run factor allocation. Economically, \(\lambda\) determines how much evidence the conditional signals must provide before the strategy is allowed to move away from the long-run factor prior.
-
-The closed-form solution is
-\begin{equation}
-    \widehat{\boldsymbol\theta}_{\lambda,t}
-    =
-    \left(\widehat{\boldsymbol\Sigma}_{g,t}
-    +\lambda I_M+10^{-8}I_M\right)^{-1}
-    \left(\widehat{\boldsymbol\mu}_{g,t}
-    +\lambda\boldsymbol\theta_{0,t}\right).
-    \label{eq:timing_shrinkage}
-\end{equation}
-Rearranging Equation~\eqref{eq:timing_shrinkage} makes the shrinkage mechanism explicit. With \(\varepsilon=10^{-8}\),
-\begin{equation}
-    \widehat{\boldsymbol\theta}_{\lambda,t}
-    -
-    \boldsymbol\theta_{0,t}
-    =
-    \left(\widehat{\boldsymbol\Sigma}_{g,t}
-    +(\lambda+\varepsilon) I_M\right)^{-1}
-    \left[
-    \widehat{\boldsymbol\mu}_{g,t}
-    -
-    \left(\widehat{\boldsymbol\Sigma}_{g,t}
-    +\varepsilon I_M\right)\boldsymbol\theta_{0,t}
-    \right].
-    \label{eq:timing-shrinkage-deviation}
-\end{equation}
-Thus \(\lambda\) directly scales down the coefficient deviation from the long-run prior: as \(\lambda\to\infty\), \(\widehat{\boldsymbol\theta}_{\lambda,t}\to\boldsymbol\theta_{0,t}\); when validation selects a smaller \(\lambda\), the model permits a larger conditional timing adjustment.
-
-The fitted coefficients are not used directly as portfolio weights. They first generate raw factor scores. Each score equals a baseline component inherited from the long-run allocation plus a timing adjustment driven by current factor-specific and macro-financial conditions. The add-back step converts the fitted coefficient block for factor \(k\) into a raw timing score:
-\begin{equation}
-    \widetilde{\omega}_{k,t}^{\mathrm{FT}}
-    =
-    \underbrace{\widehat{\theta}_{\lambda,t,k,0}}_{\text{baseline}}
-    +
-    \underbrace{
-    \widehat{\boldsymbol\theta}_{\lambda,t,k,c}'\mathbf c_{k,t}
-    +
-    \widehat{\boldsymbol\theta}_{\lambda,t,k,m}'\mathbf m_t
-    }_{\text{timing adjustment}},
-    \qquad k\in\mathcal{K}.
-    \label{eq:timing-add-back}
-\end{equation}
-The intercept is the un-interacted baseline factor component, while the remaining terms are conditional timing adjustments. Thus, factor timing changes the relative intensity of value, profitability, investment, and momentum exposure; it does not introduce new stock-level active directions. The factor-timing allocation is
-\begin{equation}
-    \boldsymbol\omega_t^{\mathrm{FT}}
-    =
-    \Pi_+(\widetilde{\boldsymbol\omega}_t^{\mathrm{FT}}).
-\end{equation}
-
-\textit{Out-of-sample protocol.} The factor-timing model uses an expanding 240-month training window, a 12-month validation window, and a one-month test window. The exact candidate shrinkage grid is
-\begin{equation}
-\begin{aligned}
-    \Lambda
-    =
-    \{&
-    0,10^{-4},3\cdot10^{-4},10^{-3},3\cdot10^{-3},10^{-2},
-    3\cdot10^{-2},\\
-    &
-    10^{-1},3\cdot10^{-1},1,3,5,10,20,30,40,50,60,70,80,90,\\
-    &
-    100,300,1000,3000,10000,30000,100000
-    \}.
-\end{aligned}
-\label{eq:timing-lambda-grid}
-\end{equation}
-For each candidate \(\lambda\), validation returns are
-\begin{equation}
-    R_{\lambda,\tau+1}^{F,\mathrm{val}}
-    =
-    (\boldsymbol\omega_{\lambda,\tau}^{\mathrm{FT}})'\mathbf f_{\tau+1},
-    \qquad
-    \tau\in\mathcal{T}^{F,\mathrm{val}}_t.
-\end{equation}
-The implementation appends each rolling-origin validation return to the cumulative validation history for that \(\lambda\). The selected value maximizes the annualized return-to-volatility ratio over the cumulative validation returns available up to month \(t\):
-\begin{equation}
-    \widehat{\lambda}_t
-    =
-    \arg\max_{\lambda\in\Lambda}
-    \frac{\sqrt{12}\,\overline{R}_{\lambda}^{F,\mathrm{val}}}
-    {\operatorname{sd}(R_{\lambda}^{F,\mathrm{val}})}.
-    \label{eq:timing-lambda-selection}
-\end{equation}
-Economically, a large \(\widehat{\lambda}_t\) means the validation data favor staying close to the long-run factor prior, while a small \(\widehat{\lambda}_t\) allows the timing predictors to move the allocation more strongly.
-The selected model is refit and applied to month \(t+1\). If the macro-complete sample is too short to support the required split, the implementation falls back to the factor-only predictor \(\mathbf x_{k,t}^{F}=(1,\mathbf c_{k,t}')'\).
-
-\textit{Output passed to the next layer.} The output is \(\boldsymbol\omega_t^{\mathrm{FT}}\), a nonnegative factor-weight vector.
-
-\textit{Economic interpretation.} The timing layer reallocates active factor exposure when lagged factor behavior and macro-financial conditions indicate stronger or weaker expected sleeve payoffs, but shrinkage prevents the timing rule from overwhelming the long-run allocation.
-
-\subsection{Regime Detection Model}
-
-\textit{Purpose.} The regime model predicts the next-month probability of a price-based bear market. The probability is not used to move out of equities or reduce the benchmark allocation. It only rotates the active factor mix: away from value and momentum when stress risk is high, and toward profitability and conservative investment.
-
-\textit{Workflow.} The regime layer has five steps. First, it defines a price-based bear label. Second, it builds an auxiliary statistical stress score. Third, it uses agreement between the price label and the stress label to weight training observations. Fourth, it selects a small set of regime predictors inside each training window. Fifth, it fits an elastic-net logistic regression and uses the predicted probability only for factor rotation.
-
-\begin{table}[H]
-    \centering
-    \small
-    \caption{Objects in the regime detection model}
-    \label{tab:regime-objects}
-    \begin{tabular}{p{0.22\linewidth}p{0.36\linewidth}p{0.32\linewidth}}
-        \toprule
-        Object & Plain meaning & Used for \\
-        \midrule
-        \(s^P_t\) & Drawdown-defined bear state & Supervised target \\
-        \(\psi_t\) & Average standardized stress indicator & Auxiliary stress label \\
-        \(s^S_t\) & High-stress state from \(\psi_t\) & Training confidence only \\
-        \(\mathbf z^R_t\) & Selected and standardized regime predictors & Logistic-regression input \\
-        \(p_t\) & Logistic forecast of next-month bear state & Portfolio rotation \\
-        \(h_t\) & Transformed probability & Factor-weight adjustment \\
-        \bottomrule
-    \end{tabular}
-\end{table}
-
-\textit{Price-based bear state.} The monthly total market return is defined from Fama-French data as
-\begin{equation}
-    R^M_t
-    =
-    R^{\mathrm{Mkt-RF}}_t+R^f_t,
-    \label{eq:monthly-market-return}
-\end{equation}
-where \(R^{\mathrm{Mkt-RF}}_t\) is the market excess return and \(R^f_t\) is the risk-free rate. Let \(W^M_t=\prod_{u\le t}(1+R^M_u)\) denote cumulative market wealth. The price-based state \(s^P_t\) enters bear when market wealth falls at least 15\% from its running peak and exits after a 10\% recovery from the bear-market trough. Equivalently, the entry rule is triggered by \(W^M_t/\max_{u\le t}W^M_u\le0.85\); once in a bear state, the exit rule is triggered when wealth is at least 10\% above the trough observed since entry. A two-month minimum-run rule removes isolated one-month flips.
-
-\textit{Statistical stress score.} The auxiliary statistical label is based on a transparent composite stress score. The stress score is an auxiliary index designed to summarize broad market stress, not a fitted prediction model. The first input is the trailing three-month total market return:
-\begin{equation}
-    R^{M,(3)}_t
-    =
-    \prod_{h=0}^{2}(1+R^M_{t-h})-1.
-    \label{eq:market-return-three-month}
-\end{equation}
-Monthly realized volatility is computed from daily Fama-French market returns and then averaged over the latest three months:
-\begin{equation}
-    RV^M_t
-    =
-    \left(\sum_{d\in\mathcal{D}_t}(R^M_d)^2\right)^{1/2},
-    \qquad
-    RV^{M,(3)}_t
-    =
-    \frac{1}{3}\sum_{h=0}^{2}RV^M_{t-h},
-    \label{eq:market-realized-volatility}
-\end{equation}
-where \(\mathcal{D}_t\) is the set of trading days in month \(t\). Downside volatility keeps only negative monthly market returns:
-\begin{equation}
-    DV^{M,(3)}_t
-    =
-    \left(
-    \frac{1}{3}
-    \sum_{h=0}^{2}\min(R^M_{t-h},0)^2
-    \right)^{1/2}.
-    \label{eq:market-downside-volatility}
-\end{equation}
-The six-month drawdown measures the largest peak-to-trough loss of market wealth within the previous six months:
-\begin{equation}
-    DD^{M,(6)}_t
-    =
-    \max_{t-5\le a\le b\le t}
-    \max\left\{0,1-\frac{W^M_b}{W^M_a}\right\}.
-    \label{eq:market-six-month-drawdown}
-\end{equation}
-
-The eight raw stress components are transformed so that larger values always indicate greater stress. This common sign convention makes losses, volatility, drawdowns, volatility-implied stress, credit stress, and curve flattening comparable inputs to the same auxiliary index:
-\begin{align}
-    x^{\mathrm{stress}}_{1,t}&=-R^M_t,
-    &
-    x^{\mathrm{stress}}_{2,t}&=-R^{M,(3)}_t,
-    &
-    x^{\mathrm{stress}}_{3,t}&=RV^{M,(3)}_t,
-    &
-    x^{\mathrm{stress}}_{4,t}&=DV^{M,(3)}_t, \nonumber\\
-    x^{\mathrm{stress}}_{5,t}&=DD^{M,(6)}_t,
-    &
-    x^{\mathrm{stress}}_{6,t}&=\mathrm{VIX}_t,
-    &
-    x^{\mathrm{stress}}_{7,t}&=\mathrm{Credit}_t,
-    &
-    x^{\mathrm{stress}}_{8,t}&=-\mathrm{Slope}_t.
-    \label{eq:statistical-stress-components}
-\end{align}
-
-\begin{table}[H]
-    \centering
-    \small
-    \caption{Components of the statistical stress score}
-    \label{tab:statistical-stress-components}
-    \begin{tabular}{p{0.22\linewidth}p{0.26\linewidth}p{0.42\linewidth}}
-        \toprule
-        Component & Transformation & Economic interpretation \\
-        \midrule
-        1-month market return & \(-R^M_t\) & Losses mean stress. \\
-        3-month market return & \(-R^{M,(3)}_t\) & Persistent losses mean stress. \\
-        Realized volatility & \(RV^{M,(3)}_t\) & High volatility means stress. \\
-        Downside volatility & \(DV^{M,(3)}_t\) & Negative-return volatility means stress. \\
-        6-month drawdown & \(DD^{M,(6)}_t\) & Large drawdowns mean stress. \\
-        VIX & \(\mathrm{VIX}_t\) & Implied-volatility stress. \\
-        Credit spread & \(\mathrm{Credit}_t\) & Credit stress. \\
-        Yield-curve slope & \(-\mathrm{Slope}_t\) & A flatter or inverted curve means stress. \\
-        \bottomrule
-    \end{tabular}
-\end{table}
-
-Each component is standardized using only the previous 120 months and requiring at least 60 observations. Let \(\mathcal{W}^{120}_t=\{u:t-120\le u\le t-1\}\), and let \(\mathcal{W}_{j,t}\subseteq\mathcal{W}^{120}_t\) contain the past months with observed component \(j\). The past-only mean and standard deviation are
-\begin{align}
-    \mu^{\mathrm{stress}}_{j,t}
-    &=
-    \frac{1}{|\mathcal{W}_{j,t}|}
-    \sum_{u\in\mathcal{W}_{j,t}}
-    x^{\mathrm{stress}}_{j,u},\\
-    \sigma^{\mathrm{stress}}_{j,t}
-    &=
-    \left[
-    \frac{1}{|\mathcal{W}_{j,t}|}
-    \sum_{u\in\mathcal{W}_{j,t}}
-    \left(x^{\mathrm{stress}}_{j,u}
-    -\mu^{\mathrm{stress}}_{j,t}\right)^2
-    \right]^{1/2}.
-    \label{eq:stress-rolling-moments}
-\end{align}
-The past-only stress z-score is then
-\begin{equation}
-    z^{\mathrm{stress}}_{j,t}
-    =
-    \frac{
-    x^{\mathrm{stress}}_{j,t}
-    -
-    \mu^{\mathrm{stress}}_{j,t}
-    }
-    {
-    \sigma^{\mathrm{stress}}_{j,t}
-    }.
-    \label{eq:stress-zscore}
-\end{equation}
-The current observation \(x^{\mathrm{stress}}_{j,t}\) is not included in either \(\mu^{\mathrm{stress}}_{j,t}\) or \(\sigma^{\mathrm{stress}}_{j,t}\), so the standardization is past-only. The divisor \(|\mathcal{W}_{j,t}|\) matches the implementation's \texttt{ddof=0} convention. The composite stress score is the equal-weighted average of the available standardized components:
-\begin{equation}
-    \psi_t
-    =
-    \frac{1}{|\mathcal{J}_t|}
-    \sum_{j\in\mathcal{J}_t}
-    z^{\mathrm{stress}}_{j,t},
-    \label{eq:composite-stress-score}
-\end{equation}
-where \(\mathcal{J}_t\) is the set of components with valid past-only z-scores. Past-only standardization makes different stress variables comparable without using future data. Equal weighting keeps the auxiliary stress label transparent and prevents it from becoming another optimized classifier.
-
-Entry and exit thresholds are also computed past-only. If at least 60 past stress-score observations are available,
-\begin{align}
-    H_t
-    &=
-    Q_{0.70}\!\left(\{\psi_u:t-120\le u\le t-1\}\right),\\
-    L_t
-    &=
-    Q_{0.45}\!\left(\{\psi_u:t-120\le u\le t-1\}\right),
-    \label{eq:stress-thresholds}
-\end{align}
-where \(Q_q(\cdot)\) denotes the empirical \(q\)-quantile. The statistical stress state is updated as a state machine rather than reclassified independently each month. This avoids frequent flips when the stress score is near the threshold. The preliminary statistical state \(\widetilde{s}^S_t\) is generated by the hysteresis rule
-\begin{equation}
-    \widetilde{s}^S_t
-    =
-    \begin{cases}
-    \mathrm{bear}, & \text{enter bear: previous state is non-bear and } \psi_t\ge H_t,\\
-    \mathrm{nonbear}, & \text{exit bear: previous state is bear and } \psi_t\le L_t,\\
-    \widetilde{s}^S_{t-1}, & \text{no transition}.
-    \end{cases}
-    \label{eq:statistical-state-machine}
-\end{equation}
-The first row is an entry rule, the second row is an exit rule, and the third row keeps the previous state. Thus, the rule is not reversed; it applies different thresholds depending on whether the model is entering or leaving a stress state. When \(\psi_t\), \(H_t\), or \(L_t\) is unavailable because the rolling history is insufficient, the previous state is carried forward, with the initial state set to non-bear. The final statistical label \(s^S_t\) applies the same two-month minimum-run rule, so isolated one-month flips in \(\widetilde{s}^S_t\) are removed.
-
-The composite stress score is used only to construct the auxiliary statistical label \(s^S_t\). It is not a candidate-predictor vector, it is not the standardized logistic-regression vector \(\mathbf z^R_{\tau}(t)\), and it is not passed directly to portfolio construction.
-
-\textit{Supervised target and label-agreement confidence.}
-The supervised target is the next-month price-based bear label:
-\begin{equation}
-    y^R_{t+1}
-    =
-    \mathbf{1}\{s^P_{t+1}=\mathrm{bear}\}.
-    \label{eq:regime-target}
-\end{equation}
-The statistical label \(s^S_{t+1}\) defines an agreement weight for the training loss:
-\begin{equation}
-    \mathrm{AgreeWt}_{t+1}
-    =
-    \begin{cases}
-    1, & s^P_{t+1}=s^S_{t+1},\\
-    0.25, & s^P_{t+1}\neq s^S_{t+1}.
-    \end{cases}
-    \label{eq:regime-observation-weight}
-\end{equation}
-Agreement months are cleaner training examples. Disagreement months are ambiguous transition observations, so they remain in the sample but receive lower loss weight. This weight is not a predictor and is not passed to the portfolio.
-
-\textit{Candidate predictors and feature selection.} Feature selection is performed only inside the expanding training window available at prediction month \(t\). Candidate variables are grouped into market, rates, credit, volatility, and inflation blocks. The core variable list is \texttt{state\_rt}, \texttt{mkt\_total\_1m}, \texttt{mkt\_total\_3m}, \texttt{mkt\_total\_6m}, \texttt{mkt\_total\_12m}, \texttt{mkt\_downside\_vol\_3m}, \texttt{drawdown\_6m}, \texttt{term\_spread\_rt}, \texttt{credit\_spread\_rt}, and \texttt{inflation\_rt}. Here \texttt{state\_rt} is a simple real-time state proxy equal to one if six-month drawdown is at least 8\% or trailing three-month market return is at most \(-5\%\).
-
-\begin{table}[H]
-    \centering
-    \scriptsize
-    \caption{Regime logistic-regression feature blocks}
-    \label{tab:regime-feature-blocks}
-    \resizebox{\linewidth}{!}{%
-    \begin{tabular}{p{0.16\linewidth}p{0.74\linewidth}}
-        \toprule
-        Block & Candidate feature names \\
-        \midrule
-        Market & \texttt{mkt\_total\_1m}, \texttt{mkt\_total\_3m}, \texttt{mkt\_total\_6m}, \texttt{mkt\_total\_12m}, \texttt{mkt\_realized\_vol}, \texttt{mkt\_realized\_vol\_3m}, \texttt{mkt\_downside\_vol\_3m}, \texttt{drawdown\_6m}, \texttt{drawdown\_12m} \\
-        Rates & \texttt{term\_spread\_rt}, \texttt{yield\_change\_rt}, \texttt{real\_yield\_1y\_rt} \\
-        Credit & \texttt{credit\_spread\_rt} \\
-        Volatility & \texttt{vix\_eom}, \texttt{vix\_avg\_1m}, \texttt{vix\_change\_1m}, \texttt{vix\_change\_3m}, \texttt{vix\_daily\_std}, \texttt{vix\_daily\_mean}, \texttt{vix\_daily\_last} \\
-        Inflation & \texttt{inflation\_rt} \\
-        \bottomrule
-    \end{tabular}}
-\end{table}
-
-The feature screen is a conservative dimensionality-control step. It prevents a large set of correlated stress variables from entering the logistic model simultaneously. For a candidate feature \(v\), eligibility and ranking are based only on the training window \(\mathcal{T}^{R,\mathrm{tr}}_t\). The two screening statistics are coverage and absolute correlation with the next-month bear target:
-\begin{align}
-    \mathrm{Coverage}_{v,t}
-    &=
-    \frac{1}{|\mathcal{T}^{R,\mathrm{tr}}_t|}
-    \sum_{\tau\in\mathcal{T}^{R,\mathrm{tr}}_t}
-    \mathbf{1}\{x^R_{v,\tau}\text{ is observed}\},\\
-    \mathrm{CorrScore}_{v,t}
-    &=
-    \left|
-    \widehat{\mathrm{Corr}}_{\mathcal{T}^{R,\mathrm{tr}}_t}
-    (x^R_{v,\tau},y^R_{\tau+1})
-    \right|.
-    \label{eq:regime-feature-scores}
-\end{align}
-The absolute value implements the rule that variables are selected by largest absolute training-window correlation. A variable is eligible if at least 80\% of its training-window values are observed and it has at least 60 non-missing observations. Within each block, the model keeps at most two eligible variables with the largest \(\mathrm{CorrScore}_{v,t}\). Eligible core variables are also kept.
-
-Let \(S^{\mathrm{core}}_t\) denote the eligible core variables, and let \(S^{\mathrm{market}}_t\), \(S^{\mathrm{rates}}_t\), \(S^{\mathrm{credit}}_t\), \(S^{\mathrm{volatility}}_t\), and \(S^{\mathrm{inflation}}_t\) denote the selected variables from the five blocks. The selected feature set can be summarized as
-\begin{equation}
-    S^R_t
-    =
-    S^{\mathrm{core}}_t
-    \cup S^{\mathrm{market}}_t
-    \cup S^{\mathrm{rates}}_t
-    \cup S^{\mathrm{credit}}_t
-    \cup S^{\mathrm{volatility}}_t
-    \cup S^{\mathrm{inflation}}_t.
-    \label{eq:regime-selected-set}
-\end{equation}
-The selected set is a list of predictor names. These variables are then median-imputed and standardized using only the training window available at prediction month \(t\). The union notation removes duplicate feature names in the written feature set. For the regression matrix, selected features are ordered deterministically: core variables first, then market, rates, credit, volatility, and inflation block variables. This ordering rule is easier to read than an abstract concatenation operator and keeps the feature-screening workflow transparent.
-
-\textit{Imputation and standardization.} All missing-value imputation and standardization parameters are fitted using the training window available at prediction month \(t\), and then applied unchanged to validation and test observations. For each selected feature \(v\in S^R_t\), missing raw values are filled with the training-window median:
-\begin{equation}
-    \widetilde{x}^R_{v,\tau}(t)
-    =
-    \begin{cases}
-    x^R_{v,\tau}, & x^R_{v,\tau}\text{ is observed},\\
-    \operatorname{median}_{u\in\mathcal T^{R,\mathrm{tr}}_t}
-    (x^R_{v,u}), & x^R_{v,\tau}\text{ is missing}.
-    \end{cases}
-    \label{eq:regime-median-imputation}
-\end{equation}
-The imputed values are then standardized using the same training window. The notation \((t)\) means that the transformation belongs to model vintage \(t\):
-\begin{equation}
-    z^R_{v,\tau}(t)
-    =
-    \frac{\widetilde{x}^R_{v,\tau}(t)
-    -\widehat{\mu}^R_{v,t}}
-    {\widehat{\sigma}^R_{v,t}},
-    \qquad
-    \mathbf z^R_{\tau}(t)
-    =
-    (z^R_{v,\tau}(t))_{v\in S^R_t}.
-    \label{eq:regime-standardized-vector}
-\end{equation}
-Operationally, \(\mathbf z^R_{\tau}(t)\) is the standardized predictor vector for observation \(\tau\) built with the feature selection, medians, means, and standard deviations available at prediction month \(t\). The test-month vector is \(\mathbf z^R_t=\mathbf z^R_t(t)\).
-
-\textit{Elastic-net logistic regression.} The probability model is elastic-net logistic regression. It is transparent, regularized, stable with correlated stress indicators, and suitable for next-month probability estimation. Bear months are rare, so without class balancing the classifier could achieve high apparent accuracy by mostly predicting non-bear. Define the number of bear and non-bear observations in the regime training window as
-\begin{equation}
-    N_{1,t}
-    =
-    \sum_{u\in\mathcal{T}^{R,\mathrm{tr}}_t}
-    \mathbf{1}\{y^R_{u+1}=1\},
-    \qquad
-    N_{0,t}
-    =
-    \sum_{u\in\mathcal{T}^{R,\mathrm{tr}}_t}
-    \mathbf{1}\{y^R_{u+1}=0\}.
-    \label{eq:regime-class-counts}
-\end{equation}
-The class-balance weight then gives the two classes equal total weight in the training loss:
-\begin{equation}
-    \mathrm{ClassWt}_{\tau+1,t}
-    =
-    \begin{cases}
-    \dfrac{|\mathcal{T}^{R,\mathrm{tr}}_t|}{2N_{1,t}},
-    & y^R_{\tau+1}=1,\\[10pt]
-    \dfrac{|\mathcal{T}^{R,\mathrm{tr}}_t|}{2N_{0,t}},
-    & y^R_{\tau+1}=0.
-    \end{cases}
-    \label{eq:regime-class-balance-weight}
-\end{equation}
-Individual bear observations therefore receive larger weights when bear months are rare, while individual non-bear observations receive smaller weights when non-bear months dominate the sample. This does not create a new predictor or portfolio signal; it only changes the importance of observations inside the logistic training objective.
-
-The effective regression weight is the product of agreement confidence and class balance:
-\begin{equation}
-    \mathrm{RegWt}_{\tau+1,t}
-    =
-    \mathrm{AgreeWt}_{\tau+1}
-    \times
-    \mathrm{ClassWt}_{\tau+1,t}.
-    \label{eq:regime-effective-weight}
-\end{equation}
-\(\mathrm{AgreeWt}\) asks whether the observation is a clean regime example. \(\mathrm{ClassWt}\) asks whether the observation belongs to an underrepresented class. Their product therefore gives high influence to clean observations from rare classes, lower influence to ambiguous observations, and prevents the many non-bear months from dominating the estimated classifier.
-
-\begin{table}[H]
-    \centering
-    \small
-    \caption{Weight components in the regime logistic loss}
-    \label{tab:regime-weight-components}
-    \begin{tabular}{p{0.22\linewidth}p{0.32\linewidth}p{0.36\linewidth}}
-        \toprule
-        Weight component & Problem addressed & Role in estimation \\
-        \midrule
-        \(\mathrm{AgreeWt}\) & Ambiguous regime labels & Downweights price/stress label disagreement months \\
-        \(\mathrm{ClassWt}\) & Rare bear observations & Balances total bear and non-bear class weight \\
-        \(\mathrm{RegWt}\) & Both issues jointly & Final observation weight in logistic loss \\
-        \bottomrule
-    \end{tabular}
-\end{table}
-
-The two weighting devices are conceptually distinct. The agreement weight is about label quality: when the drawdown-based state and the statistical stress state agree, the observation is treated as a clean regime example; when they disagree, the month is treated as an ambiguous transition observation and receives only 25\% of the loss weight. The class-balance weight is about sample composition: because bear months are much rarer than non-bear months, the logistic model would otherwise be dominated by the majority non-bear class. Multiplying the two weights lets the model learn primarily from clean observations while still ensuring that rare bear months have enough influence in the training objective.
-
-The logistic loss converts the selected regime predictors into a probability forecast. The elastic-net penalty stabilizes estimation when predictors are correlated and the number of bear months is limited. To keep the objective readable, write it as a loss function \(L^R_t(\gamma_0,\boldsymbol\gamma)\):
-\begin{align}
-    (\widehat{\gamma}_{0,t},\widehat{\boldsymbol\gamma}_{t})
-    &=
-    \arg\min_{\gamma_0,\boldsymbol\gamma}
-    L^R_t(\gamma_0,\boldsymbol\gamma),\\
-    L^R_t(\gamma_0,\boldsymbol\gamma)
-    &=
-    \sum_{\tau\in\mathcal{T}^{R,\mathrm{tr}}_t}
-    \mathrm{RegWt}_{\tau+1,t}
-    \ell\!\left(y^R_{\tau+1},
-    \Lambda(\gamma_0+\boldsymbol\gamma'\mathbf z^R_{\tau}(t))\right)
-    \nonumber\\
-    &\quad
-    +
-    \lambda_R
-    \left[
-    \frac{1-\alpha_R}{2}\|\boldsymbol\gamma\|_2^2
-    +\alpha_R\|\boldsymbol\gamma\|_1
-    \right].
-    \label{eq:regime-elastic-net-objective}
-\end{align}
-where \(\ell(y,p)=-y\log(p)-(1-y)\log(1-p)\). The out-of-sample bear probability is
-\begin{equation}
-    p_t
-    =
-    \Lambda(\widehat{\gamma}_{0,t}
-    +\widehat{\boldsymbol\gamma}_t'\mathbf z^R_t).
-    \label{eq:regime-probability}
-\end{equation}
-The fitted coefficients are used only to form \(p_t\), the next-month bear probability. This probability is the only regime object passed to portfolio construction.
-
-\textit{Out-of-sample protocol.} The regime model starts with 180 months of training data and then expands one month at a time. The regularization grid is \(C=1/\lambda_R\in\{0.03,0.10,0.30,1.0,3.0\}\) and \(\alpha_R\in\{0,0.25,0.50,0.75,1.00\}\). Hyperparameters are selected using three expanding time-series validation folds of 24 months and weighted log loss. The validation loss is weighted by \(\mathrm{AgreeWt}\) but not by \(\mathrm{ClassWt}\). Class balancing is used in model fitting to prevent the estimated classifier from ignoring rare bear observations. Validation, however, is evaluated under the natural out-of-sample class frequency, while still downweighting ambiguous label-disagreement months through \(\mathrm{AgreeWt}\). This separates the estimation problem from the forecast-evaluation problem.
-
-\textit{Output passed to the next layer.} The raw probability is converted into a trading signal only when it moves far enough away from 0.5. The neutral band avoids trading on weak probability differences. The transformed signal is
-\begin{equation}
-    h_t
-    =
-    \begin{cases}
-    0, & |p_t-0.5|\le0.10,\\
-    \operatorname{sign}(p_t-0.5)
-    \dfrac{|p_t-0.5|-0.10}{0.40},
-    & |p_t-0.5|>0.10.
-    \end{cases}
-    \label{eq:regime-h}
-\end{equation}
-Probabilities between 0.40 and 0.60 produce no regime rotation. Outside this band, the rotation intensity increases smoothly.
-
-The tilt direction is
-\[
-    d_{\EY}=-1,\qquad
-    d_{\GP}=+1,\qquad
-    d_{\INV}=+1,\qquad
-    d_{\MOM}=-1.
-\]
-The rotation changes factor composition, not total equity exposure. The regime-rotated factor weights are
-\begin{equation}
-    \omega^{\mathrm{RR}}_{k,t}
-    =
-    \frac{
-    \omega^{\mathrm{FT}}_{k,t}\exp(0.25h_t d_k)
-    }{
-    \sum_{u\in\mathcal{K}}
-    \omega^{\mathrm{FT}}_{u,t}\exp(0.25h_t d_u)
-    },
-    \qquad k\in\mathcal{K}.
-    \label{eq:regime-rotation-weights}
-\end{equation}
-The exponential form keeps factor weights positive and makes the rotation smooth rather than discrete. A high bear probability reduces value and momentum weights and increases profitability and conservative-investment weights. The coefficient 0.25 keeps the adjustment mild rather than turning the regime model into a market-timing switch: when \(|h_t|=1\), favored factors are multiplied by \(\exp(0.25)\) and disfavored factors by \(\exp(-0.25)\) before normalization.
-
-\textit{Economic interpretation.} The regime layer is therefore a factor-rotation device, not an equity-market exit rule. The benchmark equity exposure remains intact; only the composition of active factor exposure changes.
-
-\subsection{Alpha Prediction Model}
-
-\textit{Purpose.} The alpha model predicts stock-specific residual returns after removing market and factor-sleeve exposure. This residualization step is essential because the factor and regime layers already embed systematic value, profitability, investment, and momentum tilts.
-
-\textit{Inputs known at formation month \(t\).} The residualization step is an orthogonalization device. Since the strategy already chooses systematic factor exposure through the factor-sleeve and regime layers, the machine-learning model should not be rewarded for rediscovering value, profitability, investment, or momentum exposure. The rolling beta regression removes the part of each stock's return explained by the benchmark and constructed factor sleeves. For stock \(n\), rolling factor betas are estimated over a 60-month window \(\mathcal{W}_{n,t}\) with at least 36 valid observations. The no-intercept regression is
-\begin{equation}
-    \widehat{\boldsymbol\beta}_{n,t}
-    =
-    \arg\min_{\boldsymbol\beta\in\mathbb{R}^{K+1}}
-    \sum_{\tau\in\mathcal{W}_{n,t}}
-    \left(
-    r_{n,\tau}
-    -
-    \beta_M R_{b,\tau}
-    -
-    \sum_{k\in\mathcal{K}}\beta_k f^k_{\tau}
-    \right)^2.
-    \label{eq:alpha-beta-regression}
-\end{equation}
-The regression is estimated without an intercept because the goal is not to estimate stock-specific alpha inside the rolling window. The goal is to project returns onto the benchmark and factor-sleeve payoff space and define the remaining component as the residual target for the separate alpha model.
-
-The current residual and next-month raw residual target are
-\begin{align}
-    \epsilon_{n,t}
-    &=
-    r_{n,t}
-    -
-    \widehat{\beta}_{n,M,t}R_{b,t}
-    -
-    \sum_{k\in\mathcal{K}}
-    \widehat{\beta}_{n,k,t}f^k_t,\\
-    \epsilon^{\mathrm{raw}}_{n,t+1}
-    &=
-    r_{n,t+1}
-    -
-    \widehat{\beta}_{n,M,t}R_{b,t+1}
-    -
-    \sum_{k\in\mathcal{K}}
-    \widehat{\beta}_{n,k,t}f^k_{t+1}.
-    \label{eq:alpha-residual-target}
-\end{align}
-The same betas estimated through month \(t\) are used for the next-month residual target.
-
-Within each realized month, the target is winsorized and standardized:
-\begin{equation}
-    y^\alpha_{n,t+1}
-    =
-    \frac{
-    W_{0.01,0.99}(\epsilon^{\mathrm{raw}}_{n,t+1})
-    -
-    \overline{\epsilon}^{\,W}_{t+1}
-    }
-    {s_{\epsilon,t+1}^{W}}.
-    \label{eq:alpha-standardized-target}
-\end{equation}
-Within-month standardization turns the task into a cross-sectional residual-ranking problem and limits the influence of extreme residual returns. This is important because the overlay ultimately uses predicted alpha ranks, not unconstrained return magnitudes. The model is therefore evaluated as a cross-sectional residual stock-selection signal within each month.
-
-The predictor vector \(\mathbf x_{n,t}^{\alpha}\) contains the exact variables in Table~\ref{tab:alpha-predictors}. These variables are observed by formation month \(t\), while the target is the standardized residual return realized in month \(t+1\).
-
-\begin{table}[H]
-    \centering
-    \small
-    \caption{Residual-alpha predictor set}
-    \label{tab:alpha-predictors}
-    \resizebox{\linewidth}{!}{%
-    \begin{tabular}{p{0.20\linewidth}p{0.30\linewidth}p{0.40\linewidth}}
-        \toprule
-        Group & Variables & Interpretation \\
-        \midrule
-        Characteristics & \texttt{value\_signal}, \texttt{gprof}, \texttt{inv\_conservative}, \texttt{mom\_12\_1}, \texttt{log\_me} & Valuation, profitability, investment discipline, momentum, and size. \\
-        Rolling betas & \texttt{beta\_mkt}, \texttt{beta\_val}, \texttt{beta\_prof}, \texttt{beta\_inv}, \texttt{beta\_mom} & Estimated exposure to benchmark and factor-sleeve returns. \\
-        Residual levels & \texttt{resid\_1m}, \texttt{resid\_3m}, \texttt{resid\_6m} & Recent factor-adjusted residual performance. \\
-        Residual volatility & \texttt{resid\_vol\_3m}, \texttt{resid\_vol\_6m} & Idiosyncratic residual risk over recent windows. \\
-        Analyst variables & \texttt{ibes\_log\_numest}, \texttt{ibes\_breadth}, \texttt{ibes\_dispersion\_rel}, \texttt{ibes\_range\_rel}, \texttt{ibes\_meanest\_rev1}, \texttt{ibes\_meanest\_rev3}, \texttt{ibes\_medest\_rev1}, \texttt{ibes\_medest\_rev3} & Coverage, forecast breadth, disagreement, forecast range, and forecast revisions. \\
-        \bottomrule
-    \end{tabular}}
-\end{table}
-
-The I/B/E/S variables are constructed reproducibly as follows. The raw analyst file is restricted to EPS forecasts. The forecast horizon is selected by checking \(\mathrm{FPI}=1\), then \(\mathrm{FPI}=2\), then \(\mathrm{FPI}=0\), and using the first horizon available in the data; if none of these codes is available, the most common available \(\mathrm{FPI}\) is used. Within each stock-month, the last \(\mathrm{STATPERS}\) record is retained. The monthly analyst table is merged to the CRSP panel first by \texttt{CUSIP8} and then unmatched observations are filled by ticker fallback. Let \(\mathrm{NUMEST}_{n,t}\), \(\mathrm{NUMUP}_{n,t}\), \(\mathrm{NUMDOWN}_{n,t}\), \(\mathrm{STDEV}_{n,t}\), \(\mathrm{MEANEST}_{n,t}\), \(\mathrm{HIGHEST}_{n,t}\), and \(\mathrm{LOWEST}_{n,t}\) denote the corresponding I/B/E/S fields after this filtering. The analyst features are
-\begin{align}
-    x^{\mathrm{numest}}_{n,t}
-    &=
-    \log(1+\max(\mathrm{NUMEST}_{n,t},0)),\\
-    x^{\mathrm{breadth}}_{n,t}
-    &=
-    \frac{\mathrm{NUMUP}_{n,t}-\mathrm{NUMDOWN}_{n,t}}
-    {\mathrm{NUMEST}_{n,t}},\\
-    x^{\mathrm{disp}}_{n,t}
-    &=
-    \frac{\mathrm{STDEV}_{n,t}}
-    {\max(|\mathrm{MEANEST}_{n,t}|,10^{-6})},\\
-    x^{\mathrm{range}}_{n,t}
-    &=
-    \frac{\mathrm{HIGHEST}_{n,t}-\mathrm{LOWEST}_{n,t}}
-    {\max(|\mathrm{MEANEST}_{n,t}|,10^{-6})}.
-    \label{eq:ibes-level-features}
-\end{align}
-One- and three-month revision variables are computed for both mean and median forecasts:
-\begin{equation}
-    x^{\mathrm{rev},q,h}_{n,t}
-    =
-    \frac{F^q_{n,t}-F^q_{n,t-h}}
-    {\max(|F^q_{n,t-h}|,10^{-6})},
-    \qquad q\in\{\mathrm{mean},\mathrm{median}\},\quad h\in\{1,3\}.
-    \label{eq:ibes-revision-features}
-\end{equation}
-Analyst coverage proxies for attention and information availability; forecast breadth captures net upward versus downward revisions; dispersion and range proxy for disagreement and uncertainty; and one- and three-month forecast revisions proxy for changes in expectations.
-
-\textit{Estimator.} The prediction model is XGBoost regression. Month-balanced weights prevent months with more S\&P 500 constituents from dominating the XGBoost fit. At test month \(t\), the observation weights are
-\begin{equation}
-    \mathrm{AlphaWt}_{n,\tau}
-    =
-    \frac{N_{\mathrm{row}}}
-    {T_\alpha N^\alpha_\tau},
-    \qquad
-    N_{\mathrm{row}}=\sum_{\tau\in\mathcal{T}^{\alpha,\mathrm{tr}}_t}N^\alpha_\tau,
-    \qquad
-    T_\alpha=120,
-    \label{eq:alpha-sample-weight}
-\end{equation}
-where \(N^\alpha_\tau\) is the number of stock-month observations in training month \(\tau\). This is the normalized inverse-month-size weight used in the notebook, so each training month contributes approximately equal total weight. Without this weighting, months with more available stock observations would dominate the training objective. Month-balanced weights make the model learn from a sequence of monthly cross-sectional ranking problems rather than from a pooled panel in which high-coverage months mechanically receive more influence. The fitted model solves
-\begin{equation}
-    \widehat{m}_t
-    =
-    \arg\min_{m\in\mathcal{M}_{\mathrm{XGB}}}
-    \sum_{\tau\in\mathcal{T}^{\alpha,\mathrm{tr}}_t}
-    \sum_{n\in\mathcal{U}_{\tau}}
-    \mathrm{AlphaWt}_{n,\tau}
-    \left(y^\alpha_{n,\tau+1}
-    -m(\mathbf x_{n,\tau}^{\alpha})\right)^2
-    +
-    \Omega(m).
-    \label{eq:xgboost-objective}
-\end{equation}
-Here \(\Omega(m)\) is the tree-complexity penalty implied by the XGBoost hyperparameters. The objective is not to find the most flexible forecasting machine ex post. It is to use a stable nonlinear learner that can capture interactions among characteristics, residual history, volatility, and analyst variables while remaining conservative enough for rolling out-of-sample testing.
-
-\textit{Out-of-sample protocol.} The alpha model uses 120 training months and a one-month test window. A month is skipped if the training set has fewer than 2,000 stock-month observations or if the test month has fewer than 50 stocks. XGBoost is estimated with 200 trees, maximum depth 3, learning rate 0.05, row subsampling 0.7, column subsampling 0.7, minimum child weight 100, \(L_2\) regularization 10, squared-error loss, histogram tree construction, random seed 42, and four parallel jobs. Missing feature values are handled internally by the tree model. These fixed conservative hyperparameters limit overfitting risk rather than maximizing in-sample fit.
-
-\textit{Output passed to the next layer.} The out-of-sample prediction is
-\begin{equation}
-    \widehat{\alpha}_{n,t}
-    =
-    \widehat{m}_t(\mathbf x_{n,t}^{\alpha})
-    \approx
-    \mathbb{E}_t[y^\alpha_{n,t+1}].
-    \label{eq:alpha-prediction}
-\end{equation}
-
-\textit{Economic interpretation.} The alpha layer is deliberately residual. It is intended to refine stock selection after systematic factor exposure has been chosen, not to rediscover the same factor premia in a more flexible model.
-
-\subsection{Portfolio Construction}
-
-\textit{Purpose.} Portfolio construction translates factor weights and residual-alpha forecasts into exact long-only holdings. The section distinguishes four objects: the raw active vector, the budget-scaled active view, the long-only normalized portfolio, and the realized active deviation.
-
-\textit{Inputs known at formation month \(t\).} The inputs are \(\mathbf b_t\), \(\mathbf Q_t\), \(\boldsymbol\omega_t^{\mathrm{LT}}\), \(\boldsymbol\omega_t^{\mathrm{FT}}\), \(\boldsymbol\omega_t^{\mathrm{RR}}\), and \(\widehat{\alpha}_{n,t}\). All stock-level operations in this subsection are applied after restricting the vectors to \(\mathcal{E}_t\). The factor-based raw active vectors are
-\begin{align}
-    \mathbf a_t^{\mathrm{LT}}
-    &=
-    \mathbf Q_t\boldsymbol\omega_t^{\mathrm{LT}},\\
-    \mathbf a_t^{\mathrm{FT}}
-    &=
-    \mathbf Q_t\boldsymbol\omega_t^{\mathrm{FT}},\\
-    \mathbf a_t^{\mathrm{RR}}
-    &=
-    \mathbf Q_t\boldsymbol\omega_t^{\mathrm{RR}}.
-    \label{eq:factor-active-mapping}
-\end{align}
-Because each factor sleeve is zero-sum, these raw active vectors are zero-sum before constraints.
-
-\textit{Estimator.} The long-only map \(\mathcal{N}_+\) is the final implementation step. It is not a new forecasting model and it does not change the ordering of active views. It simply converts a pre-normalized benchmark-plus-active vector into feasible portfolio weights by removing negative positions and renormalizing the remaining positive weights. For any pre-normalized stock-weight vector \(\mathbf u_t\), define
-\begin{equation}
-    \mathcal{N}_+(\mathbf u_t)_n
-    =
-    \begin{cases}
-    \dfrac{\max(u_{n,t},0)}
-    {\sum_{i\in\mathcal{E}_t}\max(u_{i,t},0)},
-    & \sum_{i\in\mathcal{E}_t}\max(u_{i,t},0)>0,\\[10pt]
-    b_{n,t},
-    & \sum_{i\in\mathcal{E}_t}\max(u_{i,t},0)=0.
-    \end{cases}
-    \label{eq:stock-long-only-normalization}
-\end{equation}
-For active budgets \(B\in\{0.25,0.30,0.40,0.50,0.75,1.00\}\), the base portfolios are
-\begin{equation}
-    \mathbf w_{t,B}^{\ell}
-    =
-    \mathcal{N}_+(\mathbf b_t+B\mathbf a_t^\ell),
-    \qquad
-    \ell\in\{\mathrm{LT},\mathrm{FT},\mathrm{RR}\}.
-    \label{eq:base-portfolio-construction}
-\end{equation}
-The raw active vector is \(\mathbf a_t^\ell\); the intended active view is \(B\mathbf a_t^\ell\); the implementable long-only portfolio is \(\mathbf w_{t,B}^{\ell}\); and the realized active deviation is \(\mathbf w_{t,B}^{\ell}-\mathbf b_t\). Because of clipping and renormalization, the realized active deviation is generally not exactly \(B\mathbf a_t^\ell\). This is why the paper reports realized tracking error and active share rather than interpreting \(B\) as a direct tracking-error target.
-
-\textit{Same-side alpha overlay.} The overlay can be read in two steps. First, select stocks for which the residual-alpha forecast agrees with the existing active direction. Second, allocate a small zero-sum overlay in proportion to the magnitude of the existing active position. Predicted alphas are winsorized within month, standardized cross-sectionally, missing values are filled with zero, and clipped to \([-3,3]\). Denote the resulting score by \(\widetilde{\alpha}_{n,t}\). Because missing predictions are filled before portfolio construction, they are included in the side-specific decile ranking with score zero.
-
-The existing overweight and underweight sides of the RR active vector are
-\begin{align}
-    \mathrm{Over}_t
-    &=
-    \{n\in\mathcal{E}_t:a_{n,t}^{\mathrm{RR}}>0\},\\
-    \mathrm{Under}_t
-    &=
-    \{n\in\mathcal{E}_t:a_{n,t}^{\mathrm{RR}}<0\}.
-    \label{eq:overlay-sides}
-\end{align}
-Among existing overweights, the overlay selects stocks in the top decile of standardized alpha scores. Among existing underweights, it selects stocks in the bottom decile:
-\begin{align}
-    \mathrm{HighAlpha}_t
-    &=
-    \{n\in\mathrm{Over}_t:
-    \widetilde{\alpha}_{n,t}
-    \ge
-    Q_{0.90}(\widetilde{\alpha}_{i,t}:i\in\mathrm{Over}_t)\},\\
-    \mathrm{LowAlpha}_t
-    &=
-    \{n\in\mathrm{Under}_t:
-    \widetilde{\alpha}_{n,t}
-    \le
-    Q_{0.10}(\widetilde{\alpha}_{i,t}:i\in\mathrm{Under}_t)\}.
-    \label{eq:overlay-selected-sets}
-\end{align}
-High-alpha stocks are selected only among existing overweights, and low-alpha stocks are selected only among existing underweights. This same-side rule prevents the machine-learning model from creating an independent long-short residual-alpha portfolio. The decile rule acts as a gate, while the side-normalization rule determines scale. The alpha score decides which same-side names are eligible, but the magnitude of the overlay is tied to the existing active position rather than to the raw XGBoost prediction. This prevents extreme machine-learning scores from dominating portfolio construction. Each side is activated only when the corresponding RR side contains at least three stocks and the selected side has positive raw active mass; otherwise that side contributes zero. The side-specific normalized vectors are
-\begin{equation}
-    u^+_{n,t}
-    =
-    \begin{cases}
-    \dfrac{(a_{n,t}^{\mathrm{RR}})_+\mathbf{1}\{n\in\mathrm{HighAlpha}_t\}}
-    {\sum_{i\in\mathrm{HighAlpha}_t}(a_{i,t}^{\mathrm{RR}})_+},
-    & |\mathrm{Over}_t|\ge3\ \text{and the denominator is positive},\\[10pt]
-    0, & \text{otherwise},
-    \end{cases}
-    \label{eq:overlay-u-plus}
-\end{equation}
-and
-\begin{equation}
-    u^-_{n,t}
-    =
-    \begin{cases}
-    \dfrac{(-a_{n,t}^{\mathrm{RR}})_+\mathbf{1}\{n\in\mathrm{LowAlpha}_t\}}
-    {\sum_{i\in\mathrm{LowAlpha}_t}(-a_{i,t}^{\mathrm{RR}})_+},
-    & |\mathrm{Under}_t|\ge3\ \text{and the denominator is positive},\\[10pt]
-    0, & \text{otherwise}.
-    \end{cases}
-    \label{eq:overlay-u-minus}
-\end{equation}
-Thus one side can contribute zero while the other side remains active. The raw overlay is
-\begin{equation}
-    \tilde{o}_{n,t}
-    =
-    \frac{1}{2}u^+_{n,t}
-    -
-    \frac{1}{2}u^-_{n,t}.
-    \label{eq:raw-alpha-overlay}
-\end{equation}
-Let \(\bar{o}_t=|\mathcal{E}_t|^{-1}\sum_{n\in\mathcal{E}_t}\tilde{o}_{n,t}\). The final overlay is demeaned and L1-normalized:
-\begin{equation}
-    \mathbf o_t
-    =
-    \begin{cases}
-    \dfrac{\tilde{\mathbf o}_t-\bar{o}_t\mathbf 1}
-    {\|\tilde{\mathbf o}_t-\bar{o}_t\mathbf 1\|_1},
-    & \|\tilde{\mathbf o}_t-\bar{o}_t\mathbf 1\|_1>0,\\[10pt]
-    \mathbf 0,
-    & \|\tilde{\mathbf o}_t-\bar{o}_t\mathbf 1\|_1=0.
-    \end{cases}
-    \label{eq:alpha-overlay-normalization}
-\end{equation}
-Therefore \(\mathbf 1'\mathbf o_t=0\) and \(\|\mathbf o_t\|_1=1\) whenever the overlay is nonzero. Demeaning removes any net long or short bias introduced by one-sided selection. L1 normalization makes the overlay scale-controlled, so the alpha layer refines stock selection without changing the benchmark-relative structure of the active book. The full portfolio is
-\begin{equation}
-    \mathbf w_{t,B}^{\mathrm{Full}}
-    =
-    \mathcal{N}_{+}
-    \left(
-    \mathbf w_{t,B}^{\mathrm{RR}}
-    +
-    \kappa_{\alpha}B\,\mathbf o_t
-    \right).
-    \label{eq:full-portfolio-construction}
-\end{equation}
-with \(\kappa_{\alpha}=1.5\). This scale is fixed ex ante: it gives the residual-alpha signal enough size to matter economically, but same-side decile selection, zero-sum normalization, L1 normalization, active-budget scaling, and long-only normalization keep it constrained.
-
-\textit{Out-of-sample protocol.} Portfolios are formed monthly after all signals for month \(t\) are available. Turnover, active share, and realized returns are then evaluated in month \(t+1\).
-
-\textit{Output passed to the next layer.} This is the final output layer; it produces exact benchmark, LT, FT, RR, and Full portfolio returns for each active budget.
-
-\textit{Economic interpretation.} High predicted residual alpha strengthens existing overweights, and low predicted residual alpha strengthens existing underweights. The top/bottom decile overlay is therefore a constrained stock-selection refinement. Demeaning and L1 normalization keep the overlay zero-sum and prevent the machine-learning model from becoming a separate long-short strategy.
-
-\subsection{Performance Evaluation}
-
-\textit{Purpose.} The evaluation distinguishes absolute portfolio metrics from benchmark-relative metrics. Return, volatility, the reported Sharpe statistic, and drawdown are absolute portfolio metrics. Tracking error, information ratio, active share, and active return are benchmark-relative metrics.
-
-Let \(\mathcal{O}\) be the set of out-of-sample formation months in the final portfolio backtest and \(T=|\mathcal{O}|\). The empirical comparison includes the S\&P 500 benchmark, LT, FT, FT + RR, and FT + RR + Alpha. Monthly strategy and active returns are computed using Equation~\eqref{eq:method-active-return}.
-
-The evaluation metrics are chosen to match the economic mandate. Absolute return statistics describe the total portfolio outcome, while tracking error, information ratio, active share, and active return describe how efficiently the strategy spends active risk relative to the benchmark.
-
-\begin{table}[H]
-    \centering
-    \small
-    \caption{Performance metrics}
-    \label{tab:performance-metric-definitions}
-    \begin{tabular}{p{0.22\linewidth}p{0.50\linewidth}p{0.18\linewidth}}
-        \toprule
-        Metric & Definition & Type \\
-        \midrule
-        Annualized return &
-        \(\left[\prod_{\tau\in\mathcal{O}}(1+R_{p,\tau+1}^{\ell,B})\right]^{12/T}-1\) &
-        Absolute \\
-        Annualized volatility &
-        \(\sqrt{12}\operatorname{sd}_{\tau\in\mathcal{O}}(R_{p,\tau+1}^{\ell,B})\) &
-        Absolute \\
-        Sharpe statistic\footnotemark &
-        \(\sqrt{12}\,\overline{R}_{p}^{\ell,B}/
-        \operatorname{sd}(R_{p}^{\ell,B})\) &
-        Absolute \\
-        Tracking error &
-        \(\sqrt{12}\operatorname{sd}_{\tau\in\mathcal{O}}(A_{\tau+1}^{\ell,B})\) &
-        Relative \\
-        Information ratio &
-        \(\sqrt{12}\,\overline{A}^{\ell,B}/
-        \operatorname{sd}(A^{\ell,B})\) &
-        Relative \\
-        Turnover &
-        \(\frac{1}{2}\sum_n|w_{n,t}^{\ell,B}-w_{n,t-1}^{\ell,B}|\) &
-        Trading \\
-        Active share &
-        \(\frac{1}{2}\sum_n|w_{n,t}^{\ell,B}-b_{n,t}|\) &
-        Relative \\
-        Max. drawdown &
-        Minimum peak-to-trough loss of cumulative wealth &
-        Absolute \\
-        \bottomrule
-    \end{tabular}
-\end{table}
-\footnotetext{The reported ``Sharpe'' values are computed from total monthly portfolio returns, not risk-free-rate-adjusted excess returns. They should therefore be read as return-to-volatility ratios. The table label is retained for consistency with the generated performance output.}
-
-Monthly turnover is computed as
-\begin{equation}
-    \mathrm{Turnover}^{\ell,B}_t
-    =
-    \frac{1}{2}
-    \sum_n
-    |w_{n,t}^{\ell,B}-w_{n,t-1}^{\ell,B}|,
-    \label{eq:turnover}
-\end{equation}
-with names not present in one of the two months assigned zero weight. The alpha predictor is additionally evaluated through monthly Pearson and Spearman information coefficients between predicted alpha and realized standardized residual returns, and through the realized residual spread between the top and bottom predicted-alpha quintiles.
-
-\begin{table}[H]
-    \centering
-    \scriptsize
-    \caption{Reproducibility checklist for main implementation conventions}
-    \label{tab:reproducibility-checklist}
-    \begin{tabular}{p{0.24\linewidth}p{0.66\linewidth}}
-        \toprule
-        Component & Exact implementation convention \\
-        \midrule
-        Return support & Final realized returns use \(\mathcal{E}_t=\{n\in\mathcal{U}_t:r_{n,t+1}\text{ is observed continuously}\}\). Missing-return stocks are omitted, not assigned zero returns. \\
-        Benchmark weights & Benchmark weights are value-weighted by market equity and renormalized over \(\mathcal{E}_t\). The same support is used for benchmark, LT, FT, RR, and Full returns. \\
-        Factor signals & Value uses \texttt{ep\_exi} with \texttt{bm} fallback; profitability uses \texttt{gprof}; conservative investment uses \texttt{inv\_conservative} or negative investment fallback; momentum uses 11 lagged monthly returns and excludes month \(t\). \\
-        Factor sleeve cutoffs & Each sleeve sorts stocks on \(\mathcal{E}_t\), uses the top and bottom 30\% by signal, value-weights each leg, requires at least 20 usable stocks, and sets the sleeve to zero if the groups are infeasible. \\
-        Timing grid & Uses the exact grid in Equation~\eqref{eq:timing-lambda-grid}. Predictors are standardized on training moments only; \(\Pi_+\) falls back to equal factor weights if all scores are non-positive. \\
-        Regime stress score & Uses eight transformed stress components, 120-month past-only rolling z-scores with at least 60 observations, equal-weight averaging, past-only 70th/45th percentile thresholds, hysteresis, and a two-month minimum-run rule. \\
-        Regime feature screening & Core variables with 80\% coverage are retained; each economic block separately contributes up to two variables with 80\% coverage and largest absolute training correlation. Missing values use training medians; standardization uses training moments only. \\
-        Regime loss & Logistic elastic net uses \(\mathrm{AgreeWt}\) and balanced class weights in fitting; validation log loss uses \(\mathrm{AgreeWt}\) only. \\
-        Alpha target & Target is next-month stock residual return after market and factor-sleeve adjustment, winsorized and standardized within realized month. \\
-        Alpha features & Uses characteristics, size, rolling betas, residual levels, residual volatility, and I/B/E/S analyst variables listed in Table~\ref{tab:alpha-predictors}. \\
-        XGBoost settings & 120 training months, one test month, 200 trees, depth 3, learning rate 0.05, subsample 0.7, column subsample 0.7, minimum child weight 100, \(L_2=10\), histogram trees, seed 42, and month-balanced sample weights. \\
-        Overlay rule & Missing alpha predictions are filled with zero before ranking. Top-decile existing overweights and bottom-decile existing underweights are side-normalized, each side can be zero independently, and the final overlay is demeaned and L1-normalized if possible. \\
-        Turnover & One-way monthly turnover is \(\frac12\sum_n|w_{n,t}-w_{n,t-1}|\), with absent names assigned zero weight in the missing month. \\
-        Transaction costs & Robustness subtracts \(c\cdot\mathrm{Turnover}_t\) from monthly gross returns for \(c\in\{0,10,25,50\}\) basis points per unit of one-way turnover. \\
-        \bottomrule
-    \end{tabular}
-\end{table}
-
-% TODO: Recommended additional diagnostics, if generated reproducibly from existing code, include exact factor contribution by sleeve, grouped XGBoost feature importance, and alpha-score placebo tests. These are not added to the thesis text because the corresponding reproducible output files are not present.
+\input{sections/model_methodology}
 
 %-------------------------------------------------------------------------------
 \section{Results}
 \label{sec:results}
 
-The empirical results are organized around the five testable implications from the theoretical framework. Factor-timing diagnostics address whether conditional information adds value after shrinkage. Regime diagnostics test whether \(p_t\) changes factor composition rather than equity exposure. Alpha diagnostics test whether predicted residual alpha is monotonic in realized residual returns. Portfolio and active-budget results then test whether these signals survive long-only benchmark-relative implementation.
+\subsection{Dynamic Factor Allocation}
+\label{sec:results-factor-timing}
 
-\subsection{Factor Timing Results}
+The first result evaluates whether the dynamic factor allocation adds value relative to the static factor allocation. The primary comparison is portfolio-level: the static and dynamic factor portfolios are both implemented as long-only benchmark-relative portfolios at the same active budget. Factor information coefficients are not used as the main evaluation criterion in the main text.
 
-The timing model should not be judged only by whether factor information coefficients are large. Its main role is to decide whether conditional information can improve the composition of active factor exposure after shrinkage. The relevant diagnostics are therefore the time path of factor weights, the selected shrinkage penalty, and incremental portfolio performance relative to the long-run allocation.
-
-Figure~\ref{fig:factor-timing-weights} reports the out-of-sample factor allocations produced by the dynamic timing model. The presentation follows the factor-weight diagnostics in \citet{northerntrust2025dft}: the upper panel plots the realized long-only allocation across value, profitability, conservative investment, and momentum, while the lower panel reports the validation-selected shrinkage penalty. This is the first test of the timing implication. The model does not simply replace the long-run factor mix with a fully flexible timing rule. Instead, the selected penalty varies through time, so the portfolio can move away from the long-run prior only when the conditioning information is strong enough to survive validation.
+Figure~\ref{fig:factor-timing} uses the notation from Section~\ref{sec:method-timing}. The four lines in the upper panel are the components of
+\[
+    \boldsymbol\omega^{\mathrm{dyn}}_t
+    =
+    \left(
+    \omega^{\mathrm{dyn}}_{\EY,t},
+    \omega^{\mathrm{dyn}}_{\GP,t},
+    \omega^{\mathrm{dyn}}_{\INV,t},
+    \omega^{\mathrm{dyn}}_{\MOM,t}
+    \right)'.
+\]
+Thus the value, profitability, investment, and momentum lines correspond to \(\omega^{\mathrm{dyn}}_{\EY,t}\), \(\omega^{\mathrm{dyn}}_{\GP,t}\), \(\omega^{\mathrm{dyn}}_{\INV,t}\), and \(\omega^{\mathrm{dyn}}_{\MOM,t}\), respectively. The black line in the lower panel is the selected shrinkage value \(\lambda_t^*\) used in Equation~\eqref{eq:timing-objective}.
 
 \begin{figure}[H]
     \centering
     \includegraphics[width=\linewidth]{figures/results/factor_timing_weights_lambda.pdf}
-    \caption{Dynamic factor-timing weights and selected shrinkage penalty. The upper panel plots the long-only weights assigned to the four factor sleeves. The lower panel plots the validation-selected shrinkage parameter.}
-    \label{fig:factor-timing-weights}
+    \caption{Dynamic factor-allocation weights and selected shrinkage penalty. The upper panel plots \(\omega^{\mathrm{dyn}}_{\EY,t}\), \(\omega^{\mathrm{dyn}}_{\GP,t}\), \(\omega^{\mathrm{dyn}}_{\INV,t}\), and \(\omega^{\mathrm{dyn}}_{\MOM,t}\). The lower panel plots the validation-selected \(\lambda_t^*\) in Equation~\eqref{eq:timing-objective}.}
+    \label{fig:factor-timing}
 \end{figure}
 
 \begin{table}[H]
     \centering
-    \caption{Factor-timing forecast diagnostics: dynamic factor weights and selected shrinkage}
+    \caption{Dynamic factor-allocation summary. Factor weights are reported in percent; \(\lambda_t^*\) is the validation-selected shrinkage parameter in Equation~\eqref{eq:timing-objective}.}
     \label{tab:factor-timing-summary}
-    \input{tables/results/factor_timing_summary.tex}
+    \resizebox{\linewidth}{!}{\input{tables/results/factor_timing_summary.tex}}
 \end{table}
 
-The factor-weight paths show economically meaningful rotation rather than mechanical equal weighting. The timing model allocates active risk across factors in response to lagged factor performance, factor volatility, and macro-financial conditions, but the non-negativity and normalization constraints keep the result consistent with an index-enhancement mandate. This is important for interpretation: the model is not evaluated only as a one-month factor-return forecaster, but also as a device for controlling the composition and concentration of active factor exposure.
+Figure~\ref{fig:factor-timing} and Table~\ref{tab:factor-timing-summary} show that the timing model remains close to the static factor allocation. The average selected \(\lambda_t^*\) is large, indicating that validation often favors shrinkage toward the static allocation. At active budget 1.00, dynamic factor allocation raises annualized return only from 12.46\% to 12.54\% and the information ratio from 0.877 to 0.882. The evidence is therefore consistent with modest factor timing rather than aggressive tactical reallocation.
 
-Table~\ref{tab:factor-timing-summary} summarizes the same object numerically. Value receives the largest average timing weight, while profitability and momentum also remain economically meaningful. The selected shrinkage parameter has a wide range, which is consistent with the intended design: the model can stay close to the long-run prior in many months and move more aggressively only when validation supports doing so.
+The model can react to lagged factor returns, factor volatility, rates, yield-curve variables, credit spreads, and recent market performance, but the validation step usually does not support large deviations from the static factor mix. Dynamic factor allocation is therefore a small adjustment to the characteristic portfolio rather than the main source of performance. The auxiliary factor-IC diagnostic is reported in Appendix~\ref{app:factor-ic}; the main comparison here is the implemented dynamic-versus-static portfolio comparison.
 
-Figure~\ref{fig:factor-ic} reports cumulative factor information coefficients. The factor IC evidence is useful because it asks whether the timing scores contain directional information for relative factor payoffs. However, IC is an incomplete statistic for this application. The final portfolio uses the factor model to allocate active risk under long-only, benchmark-relative, and shrinkage constraints. A modest IC can therefore understate economic value if the timing rule improves the risk composition of the active book, reduces exposure to weak factor environments, or avoids unstable reallocations. For this reason, the portfolio-level reported Sharpe statistic, information ratio, drawdown, tracking error, and turnover are treated as the primary economic tests. This is consistent with the second implication: timing should add value relative to the long-run allocation, but the gain should be modest because the timing rule is deliberately shrunk.
+\subsection{Regime Model and Regime-Adjusted Weights}
 
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\linewidth]{figures/results/factor_ic_cumulative.pdf}
-    \caption{Cumulative out-of-sample factor information coefficients. The figure compares long-run and dynamically timed factor forecasts using Pearson and Spearman rank correlations.}
-    \label{fig:factor-ic}
-\end{figure}
+The regime model is evaluated as a bear-probability classifier and as an input to factor weights. Accuracy is the share of correctly classified months. Precision is the share of predicted bear months that are realized bear months. Recall is the share of realized bear months identified by the model. Specificity is the share of non-bear months correctly classified. Recall is relevant because the regime component is intended to identify downside states.
 
-\subsection{Regime Detection Results}
-
-The regime model is evaluated as a supervised bear-state probability, not as a stand-alone market-timing strategy. Figure~\ref{fig:regime-probability} plots the out-of-sample probability against realized bear labels. The 571-month regime diagnostic sample is longer than the 326-month final portfolio sample because the regime model can be evaluated before the full factor-timing and residual-alpha stack is available. Final portfolio performance is still evaluated only on the common sample. The estimated probability rises around major stress episodes and remains low in most expansionary periods, which is the desired behavior for the mild factor-rotation rule used in the portfolio construction.
+Figure~\ref{fig:regime-probability} plots the out-of-sample bear probability \(p_t\) defined in Equation~\eqref{eq:regime-probability}. The shaded regions indicate months in which the realized label satisfies \(s_t=\mathrm{bear}\). Table~\ref{tab:regime-conditional-weights} then reports conditional averages of the regime-adjusted factor-weight vector
+\[
+    \boldsymbol\omega^{\mathrm{reg}}_t
+    =
+    \left(
+    \omega^{\mathrm{reg}}_{\EY,t},
+    \omega^{\mathrm{reg}}_{\GP,t},
+    \omega^{\mathrm{reg}}_{\INV,t},
+    \omega^{\mathrm{reg}}_{\MOM,t}
+    \right)'
+\]
+from Equation~\eqref{eq:regime-adjusted-weights}, grouped by the same bear-probability regions used in Equation~\eqref{eq:regime-h}.
 
 \begin{figure}[H]
     \centering
     \includegraphics[width=\linewidth]{figures/results/regime_probability.pdf}
-    \caption{Out-of-sample bear-market probabilities. Shaded regions denote realized bear states and the black line reports the estimated next-month bear probability.}
+    \caption{Out-of-sample bear-market probabilities. The line is \(p_t\) from Equation~\eqref{eq:regime-probability}; shaded areas indicate realized bear states \(s_t=\mathrm{bear}\).}
     \label{fig:regime-probability}
 \end{figure}
 
 \begin{table}[H]
     \centering
-    \caption{Regime detection forecast diagnostics}
+    \caption{Out-of-sample bear-probability classification metrics. Accuracy, precision, recall, and specificity are defined in the text.}
     \label{tab:regime-metrics}
-    \input{tables/results/regime_metrics.tex}
+    \resizebox{\linewidth}{!}{\input{tables/results/regime_metrics.tex}}
 \end{table}
-
-Table~\ref{tab:regime-metrics} confirms that the probability signal contains meaningful classification information. The out-of-sample AUC is 0.925, with high recall and specificity. Precision is lower because bear months are rare in the sample: only 39 of 571 evaluation months are classified as true bear states. This imbalance is not problematic for the portfolio design, because the signal is not used to exit equities. It only tilts factor composition. In high bear-probability states, the allocation moves away from value and momentum and toward profitability and conservative investment; in low bear-probability states, the direction is reversed. The objective is therefore downside robustness, not binary market exposure.
 
 \begin{table}[H]
     \centering
-    \caption{Portfolio-use regime diagnostics: average regime-rotated factor weights by bear-probability state}
+    \caption{Average regime-adjusted factor weights by bear-probability state. The factor columns are conditional means of \(\omega^{\mathrm{reg}}_{\EY,t}\), \(\omega^{\mathrm{reg}}_{\GP,t}\), \(\omega^{\mathrm{reg}}_{\INV,t}\), and \(\omega^{\mathrm{reg}}_{\MOM,t}\), reported in percent.}
     \label{tab:regime-conditional-weights}
-    \input{tables/results/regime_conditional_weights.tex}
+    \resizebox{\linewidth}{!}{\input{tables/results/regime_conditional_weights.tex}}
 \end{table}
 
-Table~\ref{tab:regime-conditional-weights} shows the portfolio implication of the probability signal. High bear-probability months have lower value and momentum weights and higher profitability weight than low bear-probability months. The changes are visible but moderate, which is consistent with using the regime model for factor composition rather than market timing and directly supports the third implication.
+The model has high recall and specificity, but low precision because bear months are rare. This means the model captures most realized bear months while also producing some false bear signals. Table~\ref{tab:regime-conditional-weights} gives the portfolio interpretation. High \(p_t\) months shift average \(\boldsymbol\omega^{\mathrm{reg}}_t\) toward profitability and away from momentum. The adjustment is therefore a change in factor composition, not a reduction in equity exposure.
 
-\subsection{Alpha Prediction Results}
+The low precision should not be read as a failure in the same way it would be for a trading rule that exits the market. False bear signals do not move the strategy into cash; they only tilt the active factor mix. The cost of a false signal is therefore the opportunity cost of holding a more defensive factor allocation, not the cost of missing the equity premium. This is why the regime component is evaluated jointly with implemented portfolio performance. At active budget 1.00, adding the regime adjustment raises annualized return from 12.54\% to 12.69\% and the information ratio from 0.882 to 0.910.
 
-The alpha model is evaluated first as a forecast-ranking device and then as a portfolio overlay. Information coefficients and predicted-alpha quintile spreads test whether the residual forecasts rank stocks correctly, while the Full-minus-RR portfolio comparison tests whether that ranking survives same-side overlay constraints.
+\subsection{Residual-Return Prediction}
+\label{sec:results-residual}
 
-The stock-level model is evaluated on factor-adjusted residual returns. This separation is central to the empirical design. Since the portfolio already contains explicit factor exposures, a raw-return prediction model could partly rediscover value, investment, profitability, or momentum effects. The residual target instead asks whether the machine-learning model adds idiosyncratic stock-selection information after controlling for the market and the four constructed factor sleeves.
+The residual-return model is evaluated first as a cross-sectional ranking signal and then through its implemented contribution to the full portfolio. Full residual-return information-coefficient diagnostics are reported in Appendix~\ref{app:residual-ic}; they are auxiliary signal diagnostics, not the main evaluation criterion.
 
 \begin{table}[H]
     \centering
-    \caption{Residual alpha forecast diagnostics}
-    \label{tab:alpha-ic}
-    \input{tables/results/alpha_ic.tex}
-\end{table}
-
-Table~\ref{tab:alpha-ic} reports monthly out-of-sample forecast diagnostics. The mean Pearson IC is 0.0429 and the mean Spearman IC is 0.0441, with positive ICs in more than 62\% of months. The top-minus-bottom residual spread is 0.85\% per month on average. These magnitudes are economically relevant in a cross-sectional setting, but they should not be read as the full contribution of the alpha model. The overlay is same-side, zero-sum, and scaled by the active budget. It is designed to strengthen existing benchmark-relative overweights and underweights, rather than to create a separate long-short residual-alpha portfolio.
-
-\begin{table}[H]
-    \centering
-    \caption{Residual alpha forecast diagnostic: predicted-alpha quintile monotonicity on standardized residual returns}
+    \caption{Predicted residual-return quintiles. Stocks are sorted into monthly quintiles by predicted residual return; entries report mean realized standardized residual return.}
     \label{tab:alpha-quintile-monotonicity}
-    \input{tables/results/alpha_quintile_monotonicity.tex}
+    \resizebox{0.62\linewidth}{!}{\input{tables/results/alpha_quintile_monotonicity.tex}}
 \end{table}
 
-Table~\ref{tab:alpha-quintile-monotonicity} reports a forecast diagnostic rather than an implemented long-short portfolio. The monotonic pattern from Q1 to Q5 indicates that higher predicted residual alpha is associated with higher realized standardized residual returns on average. This is the direct evidence for the fourth implication and supports using the signal as a constrained overlay inside the existing active book.
+The quintile pattern in Table~\ref{tab:alpha-quintile-monotonicity} is monotonic from Q1 to Q5, with a Q5--Q1 difference of 0.119 standardized residual-return units. This is positive but modest ranking ability. The residual-return signal is therefore used only as a sign-preserving residual-return adjustment inside the existing active book. It does not create an independent long-short residual-return portfolio.
 
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\linewidth]{figures/results/alpha_ic_residual_spread.pdf}
-    \caption{Residual alpha forecast performance. The upper panel plots cumulative Pearson and Spearman ICs. The lower panel plots the cumulative wealth of a top-minus-bottom residual-return spread sorted by predicted alpha.}
-    \label{fig:alpha-ic}
-\end{figure}
+At the portfolio level, the effect is small because the adjustment is sign-preserving and constrained by the existing active positions. The full strategy earns 12.78\% annually at active budget 1.00, compared with 12.69\% for the regime-adjusted strategy without the residual-return adjustment.
 
-Figure~\ref{fig:alpha-ic} shows that the residual alpha signal is persistent enough to matter at the portfolio level. The cumulative IC paths trend upward over the evaluation window, and the residual spread compounds positively. Consistent with the evidence in \citet{gu2020empirical}, the relevant economic question is not whether a machine-learning model produces large unconditional forecast correlations, but whether a weak but persistent cross-sectional signal can be converted into improved portfolio performance under realistic risk controls.
+\subsection{Benchmark-Relative Portfolio Performance}
+\label{sec:results-portfolio}
 
-\subsection{Index Enhancement Performance}
-
-The portfolio tables test whether the signals survive implementation. The relevant question is not whether each signal has standalone forecasting power, but whether the integrated long-only benchmark-relative strategy improves active return per unit of active risk.
-
-Table~\ref{tab:performance-budget-100} compares the benchmark and the four enhanced portfolios at the full active budget \(B=1.00\). This table tests the first implication at the implemented portfolio level. The benchmark earns an annualized return of 9.25\%, with annualized volatility of 14.99\%, a reported Sharpe statistic of 0.668, and a maximum drawdown of -50.30\%. The long-run factor portfolio raises annualized return to 12.46\% and the reported Sharpe statistic to 0.878. Dynamic factor timing adds a small improvement in return and information ratio. The regime rotation has a larger effect on risk-adjusted performance, raising the reported Sharpe statistic to 0.893 and reducing maximum drawdown to -42.58\%. The full strategy further raises annualized return to 12.78\%, with a reported Sharpe statistic of 0.896, tracking error of 3.40\%, and information ratio of 0.927.
+Table~\ref{tab:performance-budget-100} compares the benchmark and all implemented strategies at active budget 1.00. The return-to-volatility statistic is annualized mean total return divided by annualized volatility.
 
 \begin{table}[H]
     \centering
-    \caption{Implemented portfolio performance at active budget \(B=1.00\)}
+    \caption{Implemented portfolio performance at active budget 1.00. Return, volatility, tracking error, turnover, and active share are annualized or average percentages as appropriate. The return-to-volatility statistic is based on total returns.}
     \label{tab:performance-budget-100}
     \resizebox{\linewidth}{!}{\input{tables/results/performance_budget_100.tex}}
 \end{table}
 
-The incremental pattern is economically important. Most of the absolute return improvement comes from the factor-enhanced benchmark construction, while timing, regime rotation, and alpha prediction refine the allocation of active risk. The final portfolio does not achieve its performance by taking extreme active positions: average active share is 40.93\%, average monthly turnover is 15.35\%, and tracking error remains below 3.5\%. The evidence is therefore consistent with index enhancement rather than unconstrained active management.
+The benchmark earns 9.25\% annually with annualized volatility of 14.99\% and maximum drawdown of -50.30\%. The static factor allocation raises annualized return to 12.46\% and reduces maximum drawdown to -43.57\%. Dynamic factor allocation adds a small improvement. Regime-adjusted factor weights increase the information ratio to 0.910 and reduce maximum drawdown to -42.58\%. The full strategy earns 12.78\% annually with tracking error of 3.40\%, information ratio of 0.927, average monthly turnover of 15.35\%, and active share of 40.93\%. Most of the improvement comes from established factor exposure; the timing, regime, and residual-return components add smaller refinements.
+
+The size of the tracking error is also economically relevant. A tracking error of 3.40\% is meaningful but still consistent with a benchmark-relative mandate. It implies that the strategy is not simply a repackaged benchmark, but it also does not behave like an unconstrained active equity portfolio. The active share of 40.93\% gives the same message from the holdings side: the final portfolio differs materially from the S\&P 500, yet it remains anchored in the benchmark. This distinction matters because the full strategy's higher total return should be assessed together with the tracking error and active share required to obtain it.
 
 \begin{table}[H]
     \centering
-    \caption{Newey-West inference for realized monthly active-return increments. The table reports implemented portfolio return spreads at \(B=1.00\); Newey-West \(t\)-statistics use three monthly lags.}
+    \caption{Newey-West inference for realized monthly active-return increments. The table reports implemented return spreads at active budget 1.00; Newey-West \(t\)-statistics use three monthly lags.}
     \label{tab:active-return-inference}
     \resizebox{\linewidth}{!}{\input{tables/results/active_return_inference.tex}}
 \end{table}
 
-Table~\ref{tab:active-return-inference} separates the main return improvement from the incremental refinements. The long-run factor portfolio and the full strategy have positive active-return spreads relative to the benchmark, while the timing, regime, and residual-alpha increments are smaller. The positive-month percentage in the Full-minus-RR row is computed strictly from the monthly incremental overlay return \(R_{p,t+1}^{\mathrm{Full},B}-R_{p,t+1}^{\mathrm{RR},B}\); in the generated output this increment is exactly zero in most months, so the reported positive-month frequency is low even though the average increment is positive. This pattern is exactly what the theoretical framework predicts: persistent factor exposure supplies the main performance lift, and conditional information adds value at the margin only after shrinkage, residualization, and implementation constraints.
+Table~\ref{tab:active-return-inference} shows the same pattern statistically. The static factor allocation and the full strategy have positive active-return spreads relative to the benchmark. The incremental timing, regime, and residual-return differences are smaller.
 
-\begin{figure}[H]
-    \centering
-    \includegraphics[width=\linewidth]{figures/results/portfolio_cumulative_wealth.pdf}
-    \caption{Cumulative wealth by strategy at active budget \(B=1.00\). Wealth is plotted on a log scale.}
-    \label{fig:cumulative-wealth}
-\end{figure}
+The Newey-West statistics should be read as inference on realized active-return increments, not as a complete test of model superiority. The strongest evidence is that the full implemented strategy earns a positive average active return relative to the benchmark. The weaker evidence for the incremental timing, regime, and residual-return components is consistent with the economic interpretation above: these components refine the static factor allocation but do not replace it as the main performance driver.
 
 \begin{figure}[H]
     \centering
     \includegraphics[width=\linewidth]{figures/results/portfolio_cumulative_active_wealth.pdf}
-    \caption{Cumulative active wealth at active budget \(B=1.00\). Active returns are measured relative to the S\&P 500 benchmark.}
+    \caption{Cumulative active return relative to the S\&P 500 benchmark at active budget 1.00. Each line compounds monthly active returns for one implemented enhanced strategy.}
     \label{fig:active-wealth}
 \end{figure}
 
-Figures~\ref{fig:cumulative-wealth} and~\ref{fig:active-wealth} show the same result dynamically. The full model compounds above the benchmark over the out-of-sample period, and active wealth rises over time rather than being driven by a single short episode. The active-wealth plot also shows that regime rotation and residual alpha are incremental refinements of the factor-timing book, not independent sources of extreme return variation.
-
 \begin{figure}[H]
     \centering
-    \includegraphics[width=\linewidth]{figures/results/rolling_sharpe_ir.pdf}
-    \caption{Five-year rolling risk-adjusted performance. The upper panel compares benchmark and full-strategy rolling reported Sharpe statistics. The lower panel plots the full-strategy rolling information ratio.}
+    \includegraphics[width=\linewidth]{figures/results/rolling_ret_to_vol_ir.pdf}
+    \caption{Five-year rolling return-to-volatility statistic and active information ratio. The upper panel compares the benchmark and full strategy using rolling return-to-volatility statistics. The lower panel plots the full strategy's rolling information ratio.}
     \label{fig:rolling-performance}
 \end{figure}
 
-Figure~\ref{fig:rolling-performance} reports five-year rolling reported Sharpe statistics and the rolling active information ratio. The full strategy generally improves risk-adjusted performance relative to the benchmark while preserving positive active efficiency across most of the sample. This rolling evidence is useful because it reduces dependence on a single full-sample statistic and highlights whether the enhancement survives changing market conditions.
+Figure~\ref{fig:active-wealth} is the main cumulative-return figure because it plots benchmark-relative active performance for all enhanced models. Figure~\ref{fig:rolling-performance} shows that the full strategy's benchmark-relative performance is not limited to one short period, although performance varies over time.
+
+The active-return decomposition by component is informative. The static factor allocation creates most of the long-run active wealth difference. The dynamic, regime-adjusted, and residual-return versions remain close to it, with small but persistent separations. The figure shows that the more flexible components do not account for the majority of the cumulative active return. This supports the interpretation that the static factor allocation is the main source of performance, while the dynamic, regime, and residual-return components add smaller increments.
+
+Stress-window results are reported in Appendix~\ref{app:stress}, and cumulative total-wealth results are reported in Appendix~\ref{app:wealth}. They are used only as descriptive evidence on implemented portfolio behavior, not as a test of downside protection.
 
 \begin{table}[H]
     \centering
-    \caption{Crisis-period implemented portfolio performance at \(B=1.00\). Returns and drawdowns are cumulative within each pre-specified stress window; average factor weights are regime-rotated weights.}
-    \label{tab:crisis-period-performance}
-    \resizebox{\linewidth}{!}{\input{tables/results/crisis_period_performance.tex}}
-\end{table}
-
-Table~\ref{tab:crisis-period-performance} gives stress-period evidence for the regime and implementation logic. The full strategy outperforms the benchmark in the dot-com/early-2000s period, the global financial crisis, the Covid crash, and the 2022 tightening episode. Average bear probabilities are elevated in the longer stress windows, and the factor weights remain diversified rather than moving the portfolio out of equities. This supports the interpretation that regime information operates through controlled factor rotation, not through market exposure timing.
-
-\begin{table}[H]
-    \centering
-    \caption{Implemented portfolio performance across active budgets}
+    \caption{Implemented portfolio performance across active budgets. The return-to-volatility statistic is based on total returns.}
     \label{tab:budget-sensitivity}
     \resizebox{\linewidth}{!}{\input{tables/results/budget_sensitivity.tex}}
 \end{table}
 
 \begin{table}[H]
     \centering
-    \caption{Incremental return contribution across active-budget intensities. Lift columns are annualized percentage-point differences; each strategy layer is measured relative to the previous layer, and full lift is measured relative to the benchmark.}
+    \caption{Incremental return contribution across active budgets. Lift columns are annualized percentage-point differences; each strategy component is measured relative to the previous component.}
     \label{tab:incremental-stack}
     \resizebox{\linewidth}{!}{\input{tables/results/incremental_stack_by_budget.tex}}
 \end{table}
@@ -1890,101 +341,91 @@ Table~\ref{tab:crisis-period-performance} gives stress-period evidence for the r
 \begin{figure}[H]
     \centering
     \includegraphics[width=\linewidth]{figures/results/strategy_stack_incremental_return.pdf}
-    \caption{Incremental annualized return lift by strategy layer and active-budget intensity. Bars decompose the full strategy's return improvement into the long-run factor allocation, dynamic timing, regime rotation, and residual alpha overlay.}
+    \caption{Incremental annualized return contribution by strategy component and active budget.}
     \label{fig:incremental-stack}
 \end{figure}
 
 \begin{figure}[H]
     \centering
     \includegraphics[width=\linewidth]{figures/results/budget_tradeoff.pdf}
-    \caption{Implemented portfolio performance and active-risk tradeoff across active budgets.}
+    \caption{Implemented performance and tracking-error tradeoff across active budgets.}
     \label{fig:budget-tradeoff}
 \end{figure}
 
-Table~\ref{tab:budget-sensitivity} and Figure~\ref{fig:budget-tradeoff} summarize the active-budget tradeoff relative to both the benchmark and the pure long-run factor portfolio. Larger budgets increase annualized return and the reported Sharpe statistic, but they also raise tracking error, turnover, and active share. The information ratio is highest at intermediate budgets: \(B=0.40\) delivers an information ratio of 0.978 with tracking error of 1.95\%, while \(B=0.50\) delivers an information ratio of 0.973 with tracking error of 2.29\%. Table~\ref{tab:incremental-stack} and Figure~\ref{fig:incremental-stack} further show that the return lift is not concentrated in a single intensity choice. The long-run factor allocation provides the largest return improvement at every budget, while timing, regime rotation, and residual alpha add smaller but consistently positive increments. This pattern supports the interpretation that the strategy is a robust layered enhancement process rather than an artifact of one aggressive active-budget setting. It also supports the fifth implication: the highest active budget delivers the highest absolute return, but moderate budgets preserve most of the improvement while keeping active risk closer to a conventional index-enhancement mandate.
+The active-budget results show a tradeoff between absolute return, tracking error, and active share. The highest budget delivers the highest annualized return. Intermediate budgets have slightly higher information ratios and materially lower tracking error and active share. At active budget 0.40, the full strategy has information ratio 0.978 and tracking error 1.95\%; at active budget 0.50, it has information ratio 0.973 and tracking error 2.29\%. This is relevant for investors who want index enhancement without large benchmark deviations.
+
+If the objective is maximum realized return in this sample, active budget 1.00 is the strongest specification. If the objective is benchmark-relative efficiency, intermediate budgets are more attractive because they preserve much of the active return while using less tracking error and active share.
 
 %-------------------------------------------------------------------------------
-\section{Robustness Analysis}
+\section{Robustness}
 \label{sec:robustness}
 
-The main performance tables are gross of explicit trading costs. Because the proposed strategy rebalances monthly and uses active factor and alpha overlays, a robustness check must ask whether the results survive plausible implementation frictions. Transaction costs are especially relevant for characteristic-based strategies because turnover can materially reduce anomaly returns \citep{balduzzilynch1999, novymarxvelikov2016}. This section therefore applies a simple proportional cost model to the realized monthly portfolio returns. For strategy layer \(\ell\), active budget \(B\), and one-way cost \(c\), the net return is
+Transaction costs matter for characteristic-based strategies because turnover can materially reduce anomaly returns \citep{balduzzilynch1999, novymarxvelikov2016}. I therefore apply a proportional one-way cost to realized monthly portfolio returns. For any evaluated variant \(v\in\{\mathrm{static},\mathrm{dyn},\mathrm{reg},\mathrm{full}\}\), active budget \(B\), and cost \(c\),
 \begin{equation}
-    R_{p,t+1}^{\ell,B,c}
+    \widetilde R^v_{p,t+1}(B,c)
     =
-    R_{p,t+1}^{\ell,B}
+    R^v_{p,t+1}(B)
     -
-    c\,\mathrm{Turnover}_{t}^{\ell,B},
+    c\,\mathrm{Turnover}^{v}_{t}(B).
     \label{eq:transaction-cost-net-return}
 \end{equation}
-where \(\mathrm{Turnover}_{t}^{\ell,B}\) is the one-way turnover defined in Equation~\eqref{eq:turnover}. The cost grid is \(c\in\{0,0.001,0.0025,0.005\}\), corresponding to 0, 10, 25, and 50 basis points per unit of one-way turnover. This specification is intentionally transparent: it captures the first-order effect of trading intensity without imposing a security-level bid--ask spread or market-impact model.
-
-Tables~\ref{tab:transaction-cost-returns} and~\ref{tab:transaction-cost-risk} report the full model's net performance across active budgets, including transaction-cost-adjusted annualized returns and reported Sharpe statistics. The break-even cost translates active return into a turnover-adjusted implementation threshold. It is the one-way proportional cost that would set the average monthly active return to zero:
-\begin{equation}
-    c^{\mathrm{BE}}_{B}
-    =
-    \frac{\overline{A}^{\mathrm{Full},B}}
-    {\overline{\mathrm{Turnover}}^{\mathrm{Full},B}}
-    =
-    \frac{
-    T^{-1}\sum_t
-    \left(R_{p,t+1}^{\mathrm{Full},B}-R_{b,t+1}\right)
-    }
-    {
-    T^{-1}\sum_t
-    \mathrm{Turnover}_{t}^{\mathrm{Full},B}
-    }.
-    \label{eq:break-even-cost}
-\end{equation}
-Here \(T\) is the number of months in the final portfolio sample used for the cost calculation. It is the one-way cost level at which the average monthly active return of the full strategy would be reduced to zero. The break-even estimates range from 143.5 to 170.1 basis points, increasing with the active budget because the higher-budget portfolios earn larger active returns relative to their turnover. Under a 25 basis point cost assumption, the annualized return of the full strategy remains between 10.42\% and 12.26\%, and the net reported Sharpe statistic remains between 0.751 and 0.865 across the tested budgets. Even under the more conservative 50 basis point assumption, the full strategy at \(B=1.00\) earns 11.75\% annually, with a net reported Sharpe statistic of 0.833 and a net information ratio of 0.651. The moderate-budget portfolios are also robust: at \(B=0.50\), the net annualized return is 11.00\%, the net reported Sharpe statistic is 0.790, and the net information ratio is 0.665 under 50 basis points of one-way costs.
+The cost grid is \(c\in\{0,0.001,0.0025,0.005\}\), corresponding to 0, 10, 25, and 50 basis points per unit of one-way turnover.
 
 \begin{table}[H]
     \centering
-    \caption{Transaction-cost robustness: annualized return effects. Turnover is average monthly one-way turnover. Gross and net returns are annualized. Cost assumptions are one-way costs per unit of turnover.}
+    \caption{Transaction-cost robustness: annualized return effects. Turnover is average monthly one-way turnover. Cost assumptions are one-way costs per unit of turnover.}
     \label{tab:transaction-cost-returns}
     \resizebox{\linewidth}{!}{\input{tables/results/transaction_cost_returns.tex}}
 \end{table}
 
 \begin{table}[H]
     \centering
-    \caption{Transaction-cost robustness: reported Sharpe statistics and net information ratios. Sharpe columns are computed from the corresponding gross or net total monthly return series.}
+    \caption{Transaction-cost robustness: return-to-volatility statistics and net information ratios. Return-to-volatility columns are based on the corresponding gross or net total monthly return series.}
     \label{tab:transaction-cost-risk}
     \resizebox{\linewidth}{!}{\input{tables/results/transaction_cost_risk.tex}}
 \end{table}
 
-These results do not imply that implementation costs are negligible. Rather, they show that the main conclusion is not mechanically driven by ignoring turnover. The strategy remains benchmark-relative and long-only after costs, and the cost-adjusted information ratios remain positive throughout the active-budget range. The active-budget evidence in Table~\ref{tab:budget-sensitivity} provides a second robustness check: the strategy's improvement is not unique to the largest active budget, and intermediate budgets preserve most of the gross and net performance while reducing tracking error, turnover, and active share.
+The break-even one-way cost ranges from 143.5 to 170.1 basis points across active budgets. Under 25 basis points of one-way costs, net annualized returns range from 10.45\% to 12.28\%. Under 50 basis points, the full strategy at active budget 1.00 earns 11.79\% annually and has net information ratio 0.660. The robustness check does not imply that costs are negligible; it shows that the main benchmark-relative conclusion is not mechanically driven by ignoring turnover.
+
+The cost exercise is intentionally simple. It applies proportional one-way costs to realized turnover and does not model bid-ask spreads, market impact, taxes, borrowing constraints, or capacity. Those frictions would require security-level trading assumptions that are outside the available data. The main value of the exercise is to show the sensitivity of active performance to reasonable cost penalties. The complete cost grid is reported in Appendix~\ref{app:cost-grid}.
 
 %-------------------------------------------------------------------------------
 \section{Discussion}
 \label{sec:discussion}
 
-Three lessons emerge from the empirical evidence. First, persistent factor exposure is the main source of index enhancement. The long-run value, profitability, investment, and momentum sleeves provide most of the return lift relative to the benchmark. This is economically sensible because these characteristics have long-standing support in the asset-pricing literature and are implemented here as large-cap, value-weighted, benchmark-relative tilts rather than as unconstrained anomaly portfolios.
+The evidence is positive but qualified. A long-only S\&P 500 index-enhancement strategy improves benchmark-relative performance in this sample when established factor exposures, time-varying factor weights, regime information, and residual-return forecasts are implemented under active-budget constraints.
 
-Second, conditional information is useful only when disciplined by shrinkage, validation, residualization, and implementation constraints. The timing, regime, and alpha layers add smaller increments than the long-run factor portfolio, but each has a distinct role. Dynamic factor timing changes the factor mix only when validation supports deviations from the long-run prior. Regime detection rotates factor composition in stressed states without changing total equity exposure. The residual alpha model targets stock-specific information after removing benchmark and factor-sleeve exposures. These restrictions are not incidental; they are what make the evidence more credible to a skeptical empirical finance reader.
+The main performance lift comes from the static factor allocation. This is consistent with the literature on value, profitability, investment, and momentum characteristics. Dynamic factor allocation and regime-adjusted factor weights add positive but small gains, which is consistent with the return-predictability literature's emphasis on noisy timing signals and estimation error. The residual-return model adds modest ranking information after factor adjustment.
 
-Third, active-budget efficiency matters more than maximizing absolute return. The full strategy at \(B=1.00\) delivers the highest annualized return, but moderate budgets such as \(B=0.40\) and \(B=0.50\) deliver the highest information ratios with lower tracking error and active share. For an index-enhancement mandate, this tradeoff is central. A manager may rationally prefer a slightly lower absolute return if it comes with materially lower active risk, lower deviation from the benchmark, and a more defensible implementation profile.
+The contribution is implementation rather than new theory. The factor literature motivates the characteristics; active-management literature motivates tracking error, information ratio, turnover, and active share; factor-timing literature motivates shrinkage; regime literature motivates state-dependent factor weights; machine-learning literature motivates nonlinear residual-return prediction; and transaction-cost literature motivates net-return robustness. My contribution is to combine these elements in a single out-of-sample S\&P 500 index-enhancement application and evaluate the resulting portfolios across active budgets.
 
-Several limitations remain. First, the transaction-cost analysis uses a proportional turnover haircut rather than a security-level implementation model. It does not separately model bid--ask spreads, taxes, market impact, borrow constraints, or execution delays. Second, the strategy is estimated at the monthly frequency. This keeps the design consistent with accounting and analyst variables, but it also limits the number of training observations available for the machine-learning components. Third, the regime labels are constructed from market and macro-financial variables rather than observed directly. They are useful for evaluating downside states, but the price-based drawdown threshold, recovery rule, statistical stress thresholds, and neutral band remain modelling choices. Fourth, the study focuses on S\&P 500 constituents and large-cap index enhancement. The conclusions therefore should not be generalized mechanically to small-cap stocks, international markets, or less liquid universes. Fifth, the benchmark is reconstructed from available constituent and market-equity data rather than from the official index provider's full proprietary index file. Sixth, the treatment of missing or non-continuous next-month returns is a necessary data-alignment convention and may not fully capture delisting economics; in the final reproducibility code, exact sleeve sorting and portfolio payoffs are aligned to the common observed-return support \(\mathcal E_t\), while the economic formation universe remains \(\mathcal U_t\). Seventh, the thesis evaluates a specific layered strategy rather than a full model-selection tournament across all possible machine-learning models, regime classifiers, or timing specifications. Finally, design choices such as the top/bottom 30\% factor-sleeve cutoffs, active-budget grid, and residual-alpha overlay scale are fixed ex ante in this study but could be varied in future sensitivity analysis.
+Several limitations remain. The universe is limited to S\&P 500 large-cap stocks, and the strategy is estimated at monthly frequency. The benchmark and constituent data are reconstructed from available data rather than from the official index provider's full proprietary files. The common-support convention avoids assigning artificial returns to missing-return observations, but it may not fully capture delisting-return economics. Regime labels are constructed, not observed. Transaction costs are proportional and do not model bid-ask spreads, taxes, market impact, or capacity. Parameter choices such as active-budget grid, sort thresholds, shrinkage grid, regime thresholds, and residual-return adjustment scale are fixed in the design. The thesis is also not an exhaustive model-selection tournament and does not estimate investor utility.
 
-Two extensions are natural. The first is to add industry rotation to the same framework. Industry-level return predictability is well documented: \citet{moskowitz1999industries} show that industry momentum explains a large part of stock momentum, \citet{hong2007industries} find that some industry returns lead aggregate market returns, and \citet{menzly2010segmentation} document cross-predictability among economically linked industries. A future version of the model could therefore construct industry sleeves, for example from GICS sectors or Fama-French industry portfolios, and allow the timing model to allocate jointly across factor and industry sleeves. This would test whether the model should overweight not only value, profitability, investment, and momentum, but also industries whose expected returns are temporarily more attractive. The extension should remain benchmark-relative; otherwise, sector timing could easily become an aggressive tactical allocation strategy rather than index enhancement.
-
-The second extension is to use higher-frequency data where appropriate. Daily returns would greatly increase the number of observations in rolling training windows and could improve estimation of volatility, drawdown, beta, and short-term residual signals. This may help the timing and risk-control components. However, daily modelling would also introduce new complications: microstructure noise, non-synchronous accounting information, stale analyst variables, and higher turnover. A daily version should therefore combine higher-frequency market data with carefully lagged lower-frequency fundamentals and a more explicit transaction-cost model.
+Appendix~\ref{app:signal-diagnostics} reports signal diagnostics, and Appendix~\ref{app:robustness-details} reports additional robustness results. Future work could compute excess-return Sharpe ratios using a consistently measured risk-free rate and then apply formal Sharpe-ratio comparison tests.
 
 %-------------------------------------------------------------------------------
 \section{Conclusion}
 \label{sec:conclusion}
 
-This thesis develops an S\&P 500 index-enhancement strategy that combines long-run factor investing, dynamic factor timing, regime-aware risk control, and residual alpha prediction. The central question is whether these components can improve benchmark-relative performance without turning the portfolio into an unconstrained active strategy. The evidence suggests that they can.
+This thesis studies whether dynamic factors and residual-return prediction can improve a long-only S\&P 500 benchmark-relative portfolio. The evidence supports a cautious yes.
 
-At the full active budget, the benchmark earns an annualized return of 9.25\% with a reported Sharpe statistic of 0.668. The full strategy earns 12.78\% with a reported Sharpe statistic of 0.896, a maximum drawdown of -42.58\%, tracking error of 3.40\%, and an information ratio of 0.927. The improvement is not driven by one isolated layer. The long-run factor portfolio provides the largest return lift, while factor timing, regime rotation, and residual alpha add smaller but positive refinements. The active-budget tests show that the improvement is also not unique to the most aggressive specification. Although \(B=1.00\) gives the highest annualized return, moderate budgets such as \(B=0.40\) and \(B=0.50\) may be more attractive for index enhancement because they deliver the highest information ratios with lower tracking error and active share.
+At the full active budget, annualized return rises from 9.25\% for the benchmark to 12.78\% for the full strategy with residual-return adjustment, with tracking error of 3.40\% and information ratio of 0.927. Static factor allocation explains most of the improvement. Dynamic factor allocation, regime-adjusted factor weights, and residual-return prediction add positive but smaller contributions.
 
-The main conclusion is therefore practical rather than absolute. The results do not prove that factor timing or machine-learning alpha prediction can always beat a passive benchmark. They show that, when these signals are constrained by benchmark weights, active-risk budgets, long-only normalization, and out-of-sample validation, they can form a coherent index-enhancement process. The strategy is best interpreted as a disciplined way to allocate active risk around an equity benchmark, not as a stand-alone return prediction system.
+The strategy is best interpreted as an index-enhancement application of existing methods. It preserves broad benchmark exposure, uses active budgets to control deviations from index weights, and evaluates performance with active-management metrics. The results remain subject to data, cost, modelling, and sample limitations.
 
-Future work should test the same architecture under richer implementation assumptions. The most useful next steps are to estimate stock-level trading costs, incorporate industry rotation as an additional set of sleeves, and evaluate whether daily data can improve rolling-window estimation without creating excessive turnover. These extensions would clarify whether the empirical gains remain robust when the model is moved closer to real portfolio implementation.
-
+The evidence indicates that established factor exposures, modest time variation in factor weights, regime information, and residual-return forecasts can improve S\&P 500 benchmark-relative performance when implemented under long-only and active-budget constraints.
 
 %-------------------------------------------------------------------------------
+\clearpage
 \bibliographystyle{agsm}
 \bibliography{references}
+
+%-------------------------------------------------------------------------------
+\clearpage
+\appendix
+\numberwithin{table}{section}
+\numberwithin{figure}{section}
+\input{sections/appendix}
 
 %-------------------------------------------------------------------------------
 \end{document}
